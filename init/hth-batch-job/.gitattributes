@@ -1,7 +1,0 @@
-conf/*.sh text eol=lf
-hth-*/bin/*.sh text eol=lf
-hth-*/bin/*.bat text eol=crlf
-hth-*/tools/*.awk text eol=lf
-tools/*.sh text eol=lf
-tools/upload-files.txt text eol=lf
-hth-mtb/src/test/resources/golden/*.csv -text whitespace=-blank-at-eol

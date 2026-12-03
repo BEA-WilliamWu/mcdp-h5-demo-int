@@ -768,8 +768,10 @@ public class TransactionServiceImpl {
         // Collect transaction history from all matched accounts.
         // When filters were applied, matchedAccounts contains all accounts that passed validation.
         // When no filters were applied, matchedAccounts contains all accounts from selectAccountInfo.
+        int pageSize = request.getPageSize();
+        int fetchSize = pageSize + 1;
+        String sourceCursor = null;
         List<TransactionItem> allTransactions = new ArrayList<>();
-        String sourceNextCursor = null;
         Eh7e0Output firstAcctInfo = null;
         String effectiveCurrency = request.getCurrency();
         
@@ -809,7 +811,6 @@ public class TransactionServiceImpl {
             
             // Query transactions based on date range
             List<TransactionItem> accountTransactions;
-            TransactionInquiryResponse todayResp = null;
             if (needTodayAndDb) {
                 // DATE_RANGE branch only
                 Long lastAlnovaRefNo = null;
@@ -818,11 +819,11 @@ public class TransactionServiceImpl {
                 }
                 accountTransactions = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(
                         accountId18, queryCurrency, request.getFromDate(), request.getToDate(), 
-                        lastAlnovaRefNo, request.getPageSize() + 1);
+                        lastAlnovaRefNo, fetchSize);
             } else if (cursor == null || cursor.isEmpty()) {
                 // Initial query: TODAY-first logic
-                todayResp = handleTodayFirst(partyId, isToday, request, accountId18, queryCurrency,
-                        acctInfo, today, request.getPageSize(), dbToDate, null);
+                TransactionInquiryResponse todayResp = handleTodayFirst(partyId, isToday, request, accountId18, queryCurrency,
+                        acctInfo, today, fetchSize, dbToDate, null);
                 accountTransactions = todayResp.getPagination().getTransactions();
             } else {
                 // Paginated query: use cursor
@@ -831,39 +832,39 @@ public class TransactionServiceImpl {
                     Long lastAlnovaRefNo = Long.parseLong(cursor);
                     accountTransactions = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(
                             accountId18, historyCurrency(queryCurrency), request.getFromDate(), dbToDate,
-                            lastAlnovaRefNo, request.getPageSize() + 1);
+                            lastAlnovaRefNo, fetchSize);
                 } else if (CURSOR_SOURCE_BG3.equals(cursorSource)) {
                     Integer finope = Integer.parseInt(cursor);
-                    todayResp = handleTodayFirst(partyId, isToday, request, accountId18, queryCurrency,
-                            acctInfo, today, request.getPageSize(), dbToDate, finope);
+                    TransactionInquiryResponse todayResp = handleTodayFirst(partyId, isToday, request, accountId18, queryCurrency,
+                            acctInfo, today, fetchSize, dbToDate, finope);
                     accountTransactions = todayResp.getPagination().getTransactions();
                 } else {
                     // Cache miss: try BG3 first
                     Integer finope = Integer.parseInt(cursor);
-                    todayResp = handleTodayBranchForInquiry(request, accountId18, queryCurrency,
-                            acctInfo, yesterdayStr, today, request.getPageSize(), finope);
+                    TransactionInquiryResponse todayResp = handleTodayBranchForInquiry(request, accountId18, queryCurrency, 
+                            acctInfo, yesterdayStr, today, fetchSize, finope);
                     if (todayResp == null || todayResp.getPagination().getTransactions().isEmpty()) {
                         Long lastAlnovaRefNo = Long.parseLong(cursor);
                         accountTransactions = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(
                                 accountId18, historyCurrency(queryCurrency), request.getFromDate(), dbToDate,
-                                lastAlnovaRefNo, request.getPageSize() + 1);
+                                lastAlnovaRefNo, fetchSize);
                     } else {
                         todayResp = supplementTransactionResults(partyId, request, accountId18, queryCurrency, acctInfo,
-                                today, request.getPageSize(), dbToDate, finope, todayResp);
+                                today, fetchSize, dbToDate, finope, todayResp);
                         accountTransactions = todayResp.getPagination().getTransactions();
                     }
                 }
             }
             
-            if (accountTransactions.size() > request.getPageSize()) {
-                // Direct DB reads include one lookahead row. Keep it out of the merged page.
-                accountTransactions = accountTransactions.subList(0, request.getPageSize());
-                sourceNextCursor = inquiryCursor(accountTransactions.getLast());
+            if (accountTransactions.size() > pageSize) {
+                // Keep the cursor in source order before sorting the visible rows by time.
+                accountTransactions = accountTransactions.subList(0, pageSize);
+                TransactionItem boundary = accountTransactions.getLast();
+                sourceCursor = inquiryCursor(boundary);
                 if (!needTodayAndDb) {
-                    opcodeMapping.putCursorSource(partyId, request.getAccountNumber(), accountId18, queryCurrency, sourceNextCursor, CURSOR_SOURCE_DB);
+                    String source = boundary.getDateStr().compareTo(dbToDate) > 0 ? CURSOR_SOURCE_BG3 : CURSOR_SOURCE_DB;
+                    opcodeMapping.putCursorSource(partyId, request.getAccountNumber(), accountId18, queryCurrency, sourceCursor, source);
                 }
-            } else if (todayResp != null && todayResp.getPagination().getHasMoreData()) {
-                sourceNextCursor = todayResp.getPagination().getNextCursor();
             }
             allTransactions.addAll(accountTransactions);
         }
@@ -880,15 +881,14 @@ public class TransactionServiceImpl {
         });
         
         // Apply pagination to the consolidated results
-        int pageSize = request.getPageSize();
         int totalCount = allTransactions.size();
         int fromIndex = 0;
         int toIndex = Math.min(pageSize, totalCount);
         
         List<TransactionItem> pagedTransactions = allTransactions.subList(fromIndex, toIndex);
-        String nextCursor = totalCount > pageSize ? inquiryCursor(pagedTransactions.getLast()) : sourceNextCursor;
+        String nextCursor = totalCount > pageSize ? inquiryCursor(pagedTransactions.getLast()) : sourceCursor;
         boolean hasMoreData = nextCursor != null;
-        
+
         // Build and return the consolidated response
         return buildInquiryResponse(request, pagedTransactions, firstAcctInfo, effectiveCurrency, hasMoreData, nextCursor);
     }
@@ -923,7 +923,7 @@ public class TransactionServiceImpl {
         LocalDate fromDate = LocalDate.parse(req.getFromDate());
         LocalDate toDate = LocalDate.parse(req.getToDate());
         boolean needTodayAndDb = fromDate.isEqual(toDate);
-        if (needTodayAndDb && !todayResp.getPagination().getHasMoreData()) return todayResp;
+        if (needTodayAndDb) return todayResp;
 
         return supplementTransactionResults(partyId, req, accountId18, queryCurrency, acctInfo, today, pageSize, dbToDate, finope, todayResp);
     }
@@ -933,11 +933,11 @@ public class TransactionServiceImpl {
 
         List<TransactionItem> todayTxns = todayResp.getPagination().getTransactions();
 
-        if (todayResp.getPagination().getHasMoreData() || req.getFromDate().compareTo(dbToDate) > 0) {
+        if (todayTxns.size() >= pageSize) {
             String nextCursor = todayResp.getPagination().getNextCursor();
             if (StringUtils.hasText(nextCursor))
                 opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_BG3);
-            log.info("TODAY page: count={}, nextCursor={}", todayTxns.size(), nextCursor);
+            log.info("TODAY satisfied full page: count={}, nextCursor={}", todayTxns.size(), nextCursor);
             return todayResp;
         }
         /*
@@ -957,10 +957,9 @@ public class TransactionServiceImpl {
         String nextCursor = dbResp.getPagination().getNextCursor();
         boolean hasMoreData = dbResp.getPagination().getHasMoreData();
 
-        // A full BG3 page resumes at BG3, even when the lookahead row is from history.
-        if (hasMoreData && remaining == 0) {
-            nextCursor = inquiryCursor(todayTxns.getLast());
-            opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_BG3);
+        // Cache update: The nextCursor source is DB
+        if (nextCursor != null) {
+            opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_DB);
         }
 
         return buildInquiryResponse(req, mergedTxns, acctInfo, req.getCurrency(), hasMoreData, nextCursor);
@@ -988,7 +987,7 @@ public class TransactionServiceImpl {
         }
 
         // Iteratively invoke BGNC401 and accumulate results until the limit is reached.
-        while (accumulated.size() <= limit) {
+        while (accumulated.size() < limit) {
             bgnc401CallCount++;
 //            Bgnc401Request bgReq = buildBgnc401Request(accountId18, currency, today, today, 0, continuation, currentFinope, "");
             Bgnc401Request bgReq = buildBgnc401Request(accountId18, currency, bg3FromDate, bg3ToDate, 0, continuation, currentFinope, "");
@@ -1025,7 +1024,7 @@ public class TransactionServiceImpl {
 
             accumulated.addAll(rawTxns);
             continuation = "S";
-            currentFinope = rawTxns.stream().mapToInt(txn -> Integer.parseInt(txn.getNumberOfTrans())).min().orElseThrow();
+            currentFinope = rawTxns.stream().mapToInt(t -> Integer.parseInt(t.getNumberOfTrans())).min().orElseThrow();
         }
 
         accumulated.sort((a, b) -> {
@@ -1039,9 +1038,9 @@ public class TransactionServiceImpl {
             return 0;
         });
 
-        if (accumulated.size() > limit) {
+        if (accumulated.size() >= limit) {
             accumulated = accumulated.subList(0, limit);
-            nextCursor = inquiryCursor(accumulated.getLast());
+            nextCursor = accumulated.getLast().getNumberOfTrans();
             hasMoreData = true;
         }
 
@@ -1050,7 +1049,7 @@ public class TransactionServiceImpl {
         }
 
         // Invoke BGNC400i to retrieve the transaction details.
-        accumulated.forEach(a -> {
+        accumulated.stream().limit(req.getPageSize()).forEach(a -> {
             Bgnc400iRequest bgReq = buildBgnc400iRequest(accountId18, a.getCurrency(), a.getNumberOfTrans());
             Bgnc400iResponse resp = accountApi.queryTransactionDetail(bgReq);
             if (resp == null) {
@@ -1082,7 +1081,7 @@ public class TransactionServiceImpl {
                 accountId18, currency, fromDate, toDate, lastAlnovaRefNo, limit);
 
         String queryCurrency = historyCurrency(currency);
-        List<TransactionItem> txns = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(accountId18, queryCurrency, fromDate, toDate, lastAlnovaRefNo, limit + 1);
+        List<TransactionItem> txns = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(accountId18, queryCurrency, fromDate, toDate, lastAlnovaRefNo, limit);
 
         txns.forEach(t -> {
             if (t.getDescription() != null) t.setDescription(t.getDescription().trim());
@@ -1091,11 +1090,17 @@ public class TransactionServiceImpl {
             if (t.getTxnRef3() != null) t.setTxnRef3(t.getTxnRef3().trim());
         });
 
-        boolean hasMoreData = txns.size() > limit;
+        boolean hasMoreData = false;
         String nextCursor = null;
-        if (hasMoreData) {
-            txns = txns.subList(0, limit);
-            if (!txns.isEmpty()) nextCursor = inquiryCursor(txns.getLast());
+        if (!txns.isEmpty()) {
+            String numberOfTrans = txns.getLast().getNumberOfTrans();
+            List<TransactionItem> transactionItems = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(accountId18, queryCurrency, fromDate, toDate, java.lang.Long.parseLong(numberOfTrans), limit);
+            if (transactionItems.isEmpty()) {
+                nextCursor = null;
+            } else {
+                nextCursor = numberOfTrans;
+                hasMoreData = true;
+            }
             if (StringUtils.hasText(nextCursor)) opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, currency, nextCursor, CURSOR_SOURCE_DB);
         }
 

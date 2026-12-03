@@ -1,60 +1,43 @@
-# BCOH2H-2436 — Account Transaction History Inquiry performance assessment
+# BCOH2H-2436 · 高交易量 CASA 账户历史交易查询性能评估
 
-**Decision: keep the high-volume assessment open.** On 3 December 2026, standalone Apache JMeter reached UAT and exercised all six Jira scenarios on the designated CASA account. The latest two dates returned one transaction combined. A separate five-day comparison reproduced an early end to pagination. A client can receive HTTP 200 and business code 000 while retrieving fewer transactions than the same query returns with a larger page size.
+2026 年 12 月 3 日 · `POST /hth/api/account/v1/transaction-inquiry` · [English version](BCOH2H-2436-Spike-Report-EN.md)
 
-## Results against the story
+**结论：本地 S2–S6 通过，S1 部分通过。** 本地查询取回了最近两天的全部 **255 笔**交易，以及五天的全部 **407 笔**交易。并发数从 5 增至 10 时，每个用户仍能取全 255 笔。单日查询发现日期边界问题。UAT 则复现了分页提前结束：标准客户端在五日查询中只取回 50 笔，同一期间可观察到 220 笔。生产容量仍待验证。
 
-Transaction dates below are in 2042. The working UAT business date supplied for the test was 8 March. Every JMeter query ended on or before 7 March. The story refers to both calendar and business days. This run used the two calendar dates immediately before 8 March. The UAT business calendar and source-ledger totals were unavailable.
+## Story 场景结果
 
-| Scenario | UAT evidence | Assessment |
+下表采用本地 JMeter 实测结果。测试运行查询服务版本 `dd5bdf9`，将主机业务日期固定为 **2042 年 1 月 13 日**。BG3、历史数据库及其他外部依赖使用测试替身；预期笔数及交易 ID 取自已知的合成数据集。
+
+| 场景 | 本地结果 | 验证依据 |
 | --- | --- | --- |
-| S1 · One day, over 100 transactions | For 6 March, Apifox and JMeter each returned 1 transaction. JMeter took 894 ms. A separate 7 March query returned 0. | Required daily volume unverified. |
-| S2 · Latest two days, over 200 combined | The 6–7 March query returned 1 transaction dated 6 March, in 1,204 ms. The API signalled the end on page one. | The observed two-day workload falls below the required volume. |
-| S3 · Maximum page size | With a requested page size of 50, the 7 January–7 March query returned exactly 50 in 923 ms. An earlier subrange exposed another 50 transactions on a date absent from that page. | Maximum-size response observed. The wide query stopped early. |
-| S4 · Retrieve all pages for five days | For 3–7 March, page size 50 returned 5 rows twice. Page size 2 returned 2 rows twice. All four responses declared the first page final. | **Failed.** The smaller page setting left at least 3 observable rows unreachable by following the API contract. |
-| S5 · Five concurrent users | Five overlapping inquiries, one row each. Page P95 **890 ms**, throughput **5.62 requests/s**, errors **0/5**. | Five-user burst executed on the available low-volume dataset. |
-| S6 · Ten concurrent users | Ten overlapping inquiries, one row each. Page P95 **1,212 ms**, throughput **8.25 requests/s**, errors **0/10**. | Ten-user burst executed. Sustained high-volume capacity remains unmeasured. |
+| S1 · 单日超过 100 笔 | **部分通过** | 1 月 10 日的 116 笔交易分 3 页全部取回。分别查询 12 日和 13 日时，均混入相邻日期的交易。仅查 13 日时，第 3 页含 18 笔 12 日的交易。 |
+| S2 · 最近两日合计超过 200 笔 | **通过** | 1 月 12 日有 123 笔，13 日有 132 笔，两天都超过 100 笔。合并查询分 6 页取回全部 255 个预期交易 ID。 |
+| S3 · 使用最大每页笔数 | **通过** | 请求每页 50 笔，前 8 页各返回 50 笔，末页返回 7 笔。 |
+| S4 · 取完五日内的全部交易 | **通过** | 查询 1 月 9–13 日，每页设为 50 笔时返回 9 页，设为 17 笔时返回 24 页。两次均取回相同的 407 个预期交易 ID。 |
+| S5 · 5 个并发用户 | **通过** | 5 个用户各取回 255 笔，每人 6 页，合计 30 个分页请求，全部成功。 |
+| S6 · 10 个并发用户 | **通过** | 10 个用户各取回 255 笔，每人 6 页，合计 60 个分页请求，全部成功。 |
 
-## Local test volumes
+## UAT 实测：分页完整性与响应时间
 
-A separate JMeter run used synthetic transactions and the inquiry service at commit `dd5bdf9`, with the host date set to 13 January 2042.
+复测采用 **2042 年 1 月 13 日作为查询参考日**。共享 UAT 的主机业务日期、部署版本及源账本总数尚待核实。1 月 12–13 日合计观察到 67 笔，没有达到 S2 的交易量要求。1 月 9–13 日则观察到 220 笔，其中 9 日有 153 笔，13 日有 67 笔。
 
-| Scenario | Transactions retrieved |
-| --- | --- |
-| S1 · Single day, 10 January | 116 |
-| S2 · Latest two days, 12–13 January | 255 (123 on 12 January and 132 on 13 January) |
-| S3 · Maximum page size | 50 per full page |
-| S4 · All pages, 9–13 January | 407 across 9 pages at page size 50 |
-| S5 · Five concurrent users | 255 per user |
-| S6 · Ten concurrent users | 255 per user |
+**分页缺陷可以复现。** 五日查询每页设为 50 笔或 2 笔时，标准客户端分别只取回 50 笔或 2 笔，随后接口返回 `hasMoreData=false` 和 `nextCursor=null`。诊断客户端自行构造游标后，用每页 50 笔和 25 笔两种设置取回了相同的 220 笔交易。此前 3 月 3–7 日的 UAT 对照也出现了相同现象：每页设为 50 笔时能看到 5 笔，设为 2 笔时只能看到 2 笔。
 
-The 10 January historical control returned all 116 expected transactions. The single-day checks for 12 and 13 January failed because they also returned transactions from the adjacent date.
+| 查询方式及每人取回笔数 | 并发用户 | 分页请求数 | 单页 P95 | 吞吐量（请求/秒） | 整次查询 P95 | 失败请求数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 标准客户端 · 50 笔后提前结束 | 5 | 5 | 1,138 ms | 4.39 | 1.225 s | 0/5 |
+| 标准客户端 · 50 笔后提前结束 | 10 | 10 | 1,340 ms | 7.46 | 1.432 s | 0/10 |
+| 诊断客户端 · 取回 220 笔 | 5 | 25 | 1,206.80 ms | 5.96 | 4.285 s | 0/25 |
+| 诊断客户端 · 取回 220 笔 | 10 | 50 | 1,394.15 ms | 9.84 | 5.171 s | 0/50 |
 
-## Pagination evidence
+标准客户端查询 1 月 12–13 日，诊断客户端查询 1 月 9–13 日。各组共用同一测试账户，每个用户执行一次计时查询，所有用户同时启动，未做预热。表中失败数按分页请求统计；接口提前结束由完整性校验单独识别。诊断组从 5 人增至 10 人时，取完 220 笔的 P95 从 **4.285 秒**升至 **5.171 秒**。Story 没有给出数值化的响应时间或吞吐量门槛。
 
-The S4 control and reduced-page runs used the same account, date range, token and optional filters. The client omitted the cursor on page one and was configured to follow each returned continuation. The four successful responses all returned `hasMoreData=false`.
+![JMeter 原生报告：UAT 诊断客户端在五日查询中的分页请求统计](assets/bcoh2h-2436-jan13/diagnostic-jmeter.png)
 
-| Page size | First observation | Repeat | Transaction dates returned per observation |
-| ---: | --- | --- | --- |
-| 50 | 5 rows in 758 ms | 5 rows in 764 ms | 6 March × 1, 3 March × 4 |
-| 2 | 2 rows in 622 ms | 2 rows in 820 ms | 6 March × 1, 3 March × 1 |
+## 上线前需要确认的三件事
 
-A subsequent Apifox check omitted the `cursor` key entirely and requested two rows for 3–7 March. UAT again returned HTTP 200, business code `000`, `pagination.pageSize=2`, `hasMoreData=false` and `nextCursor=null`. Returning two rows was consistent with the requested limit. The missing continuation prevented the client from retrieving the other three rows observed in the control.
+1. **游标和日期。** 分页修复已提交至本地版本 `5411eda`。确认 UAT 部署版本和业务日期后，用标准客户端复测 S4 的两种每页笔数，并单独验证“今天”和“昨天”的查询均只返回指定日期。
+2. **数据完整性。** 选定业务认可的最近两个日期，准备同一 CASA 账户每天超过 100 笔的 UAT 交易，对账确认五日交易总数及数据截止时间。每个并发用户都应取回全部预期交易 ID。
+3. **持续负载与后端耗时。** 在完整翻页的前提下延长并发测试，用请求 ID 关联 BG3 调用、SQL 耗时、CPU、内存和连接池等待。现有客户端耗时包含代理和网关，尚不能据此定位后端瓶颈。
 
-The S3 comparison also reached the 50-row limit. Every row in the 7 January–7 March response was dated 11 February or later. Narrowing the end date to 10 February returned 50 rows dated 6 February. Both calls reported a final page. The non-overlapping transaction dates establish a lower bound of 100 observable rows across the two responses, assuming a stable historical dataset during the roughly 95 seconds between calls. An independent ledger extract is still needed for the exact total.
-
-## Performance interpretation
-
-S5 and S6 used the same account, token, dates and page size. Each user made one measured inquiry with zero ramp-up and no warm-up. Request timestamps confirm that all five requests overlapped in S5 and all ten overlapped in S6. Increasing the burst from five to ten users raised the observed P95 by 322 ms. With five and ten samples, the reported P95 is the slowest sample in each burst. The story supplies no numeric latency or throughput target.
-
-The dashboard covers **19 primary inquiry requests**. It excludes authentication, the initial authentication-format error, setup, journey-summary samples and diagnostic reruns. The two concurrency rates use their respective active request windows. The dashboard’s overall throughput spans gaps between scenarios. A green HTTP/page result records a successful request and page checks. S4 completeness was assessed by comparing the four responses above.
-
-![Apache JMeter UAT dashboard for S1 through S6](assets/bcoh2h-2436/jmeter-uat-s1-s6.png)
-
-## Follow-up before production sign-off
-
-1. Investigate the premature final-page flag using the S4 request IDs and timestamps in the evidence bundle. After correction, repeat both page sizes on a stable source set. Both traversals should return the same transactions, and page size 2 should require at least three data pages for the five observed rows.
-2. Obtain a source-reconciled CASA dataset with more than 100 transactions on each of the agreed latest two dates. Record its five-day totals and cutoff, then repeat the single-user and concurrent journeys. This permits separate measurement of first page, continuation pages and whole retrieval.
-3. Correlate the recorded message IDs with UAT application traces, BG3 timings, SQL execution statistics and application CPU, memory and pool waits. The client measurements include the external proxy and gateway. They cannot locate a backend bottleneck. Repeat the concurrency measurements over a sustained interval once retrieval is complete.
-
-[Detailed JMeter results and concurrency screenshot](BCOH2H-2436-JMeter-Results.md) · [UAT execution record](BCOH2H-2436-Execution-Record.md) · [Download the native HTML dashboard and test evidence](assets/bcoh2h-2436/jmeter-uat-dashboard.zip)
+[下载测试证据包：本地与 UAT 的 JMeter 样本、原生仪表板和运行参数](assets/bcoh2h-2436-jan13/BCOH2H-2436-Jan13-Evidence.zip)

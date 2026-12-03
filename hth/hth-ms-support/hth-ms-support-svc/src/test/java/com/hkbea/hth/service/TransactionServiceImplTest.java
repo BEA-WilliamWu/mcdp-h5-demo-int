@@ -31,6 +31,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -988,7 +991,7 @@ class TransactionServiceImplTest {
         List<TransactionItem> rows = references.stream()
                 .map(ref -> buildTxnItem(ref, YESTERDAY, "HKD", "D")).toList();
         // A later first transaction reproduces the mixed-date UAT control.
-        rows.getFirst().setDateStr(toDate);
+        if (!rows.isEmpty()) rows.getFirst().setDateStr(toDate);
         when(batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(
                 eq(ACCT_ID_18), eq("HKD"), eq(YESTERDAY), eq(toDate), any(), anyInt()))
                 .thenAnswer(call -> {
@@ -1010,48 +1013,29 @@ class TransactionServiceImplTest {
         request.setCursor(page.getNextCursor());
     }
 
-    @Test
-    void followsHistoricalCursorUntilAllFiveTransactionsHaveBeenReturned() {
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "Multi-day history        | 2042-01-06 | 2042-01-06 | 000000005 000000004 000000003 000000002 000000001 | 000000004 000000002 END",
+            "Numeric DB references    | 2042-01-01 | 2042-01-01 | 5 4 3                                             | 000000004 END",
+            "Full final page          | 2042-01-01 | 2042-01-01 | 000000004 000000003 000000002 000000001           | 000000003 END",
+            "Yesterday plus history   | 2042-01-15 | 2042-01-14 | 000000005 000000004 000000003 000000002 000000001 | 000000004 000000002 END"
+    })
+    void followsHistoryPages(String scenario, String toDate, String historyEnd, String references, String cursors) {
         mockCommon();
-        mockHistory("2042-01-06", List.of("000000005", "000000004", "000000003", "000000002", "000000001"));
-        TransactionInquiryRequest request = historyRequest("2042-01-06");
-
-        assertInquiryPage(request, "000000004", "000000005", "000000004");
-        assertInquiryPage(request, "000000002", "000000003", "000000002");
-        assertInquiryPage(request, null, "000000001");
-    }
-
-    @Test
-    void numericDbReferenceCanBeReusedAsANineDigitCursor() {
-        mockCommon();
-        mockHistory(YESTERDAY, List.of("5", "4", "3"));
-        TransactionInquiryRequest request = historyRequest(YESTERDAY);
-
-        assertInquiryPage(request, "000000004", "5", "4");
-        assertInquiryPage(request, null, "3");
-    }
-
-    @Test
-    void fullFinalHistoricalPageHasNoContinuation() {
-        mockCommon();
-        mockHistory(YESTERDAY, List.of("000000004", "000000003", "000000002", "000000001"));
-        TransactionInquiryRequest request = historyRequest(YESTERDAY);
-
-        assertInquiryPage(request, "000000003", "000000004", "000000003");
-        assertInquiryPage(request, null, "000000002", "000000001");
-    }
-
-    @Test
-    void followsDatabaseCursorAcrossThreePagesWhenInquiryEndsYesterday() {
-        mockCommon();
-        when(accountApi.queryTransactionHistory(any())).thenReturn(buildEmpty401Resp());
-        mockHistory("2042-01-14", List.of("000000005", "000000004", "000000003", "000000002", "000000001"));
-        mockCursorCache();
-        TransactionInquiryRequest request = historyRequest(TODAY); // host date is 16 January
-
-        assertInquiryPage(request, "000000004", "000000005", "000000004");
-        assertInquiryPage(request, "000000002", "000000003", "000000002");
-        assertInquiryPage(request, null, "000000001");
+        if (!toDate.equals(historyEnd)) {
+            when(accountApi.queryTransactionHistory(any())).thenReturn(buildEmpty401Resp());
+            mockCursorCache();
+        }
+        List<String> rows = List.of(references.split(" "));
+        mockHistory(historyEnd, rows);
+        TransactionInquiryRequest request = historyRequest(toDate);
+        int offset = 0;
+        for (String cursor : cursors.split(" ")) {
+            int end = Math.min(offset + request.getPageSize(), rows.size());
+            assertInquiryPage(request, "END".equals(cursor) ? null : cursor, rows.subList(offset, end).toArray(String[]::new));
+            offset = end;
+        }
+        assertEquals(rows.size(), offset);
     }
 
     private void mockCursorCache() {
@@ -1076,11 +1060,12 @@ class TransactionServiceImplTest {
         return row;
     }
 
-    @Test
-    void fullBg3PageContinuesAtFirstDbRowEvenIfDbReferencesAreHigher() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void fullBg3PageContinuesOnlyWhenHistoryExists(boolean hasHistory) {
         mockCommon();
-        mockCursorCache();
-        mockHistory("2042-01-14", List.of("000000100", "000000099", "000000098"));
+        if (hasHistory) mockCursorCache();
+        mockHistory("2042-01-14", hasHistory ? List.of("000000100", "000000099", "000000098") : List.of());
         Bgnc401Response bg3 = buildEmpty401Resp();
         bg3.getDfhcommarea().getQxec5002().getE5002Output().setE5002OutputMsg("BG3_PAGE");
         when(accountApi.queryTransactionHistory(any())).thenReturn(bg3, buildEmpty401Resp());
@@ -1090,9 +1075,11 @@ class TransactionServiceImplTest {
         try (var parser = mockStatic(Bgnc401OutputMsgParser.class)) {
             parser.when(() -> Bgnc401OutputMsgParser.convertBgnc401oListFromHexString("BG3_PAGE"))
                     .thenReturn(List.of(bg3Row("000000002"), bg3Row("000000001")));
-            assertInquiryPage(request, "000000001", "000000002", "000000001");
-            assertInquiryPage(request, "000000099", "000000100", "000000099");
-            assertInquiryPage(request, null, "000000098");
+            assertInquiryPage(request, hasHistory ? "000000001" : null, "000000002", "000000001");
+            if (hasHistory) {
+                assertInquiryPage(request, "000000099", "000000100", "000000099");
+                assertInquiryPage(request, null, "000000098");
+            }
         }
         verify(accountApi, times(2)).queryTransactionDetail(any());
     }

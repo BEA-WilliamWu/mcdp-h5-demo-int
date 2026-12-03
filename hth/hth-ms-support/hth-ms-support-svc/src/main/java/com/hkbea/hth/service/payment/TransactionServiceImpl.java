@@ -933,16 +933,8 @@ public class TransactionServiceImpl {
 
         List<TransactionItem> todayTxns = todayResp.getPagination().getTransactions();
 
-        boolean includesHistory = req.getFromDate().compareTo(dbToDate) <= 0;
-        if (todayTxns.size() >= pageSize || !includesHistory) {
+        if (todayResp.getPagination().getHasMoreData() || req.getFromDate().compareTo(dbToDate) > 0) {
             String nextCursor = todayResp.getPagination().getNextCursor();
-            // A full final BG3 page can still be followed by the first historical row.
-            if (nextCursor == null && includesHistory && !batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(
-                    accountId18, historyCurrency(queryCurrency), req.getFromDate(), dbToDate, null, 1).isEmpty()) {
-                nextCursor = inquiryCursor(todayTxns.getLast());
-                todayResp.getPagination().setNextCursor(nextCursor);
-                todayResp.getPagination().setHasMoreData(true);
-            }
             if (StringUtils.hasText(nextCursor))
                 opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_BG3);
             log.info("TODAY page: count={}, nextCursor={}", todayTxns.size(), nextCursor);
@@ -955,7 +947,7 @@ public class TransactionServiceImpl {
         int remaining = pageSize - todayTxns.size();
         log.info("TODAY returned {}, need {} more from DB ({}~{})", todayTxns.size(), remaining, req.getFromDate(), dbToDate);
 
-        TransactionInquiryResponse dbResp = handleDateRangeBranchForInquiry(req, accountId18, queryCurrency, acctInfo,
+        TransactionInquiryResponse dbResp = handleDateRangeBranchForInquiry(partyId, req, accountId18, queryCurrency, acctInfo,
                 req.getFromDate(), dbToDate, remaining, null);
 
         // Merge the transactions, using hasMoreData and nextCursor from the DB response.
@@ -965,9 +957,10 @@ public class TransactionServiceImpl {
         String nextCursor = dbResp.getPagination().getNextCursor();
         boolean hasMoreData = dbResp.getPagination().getHasMoreData();
 
-        // Cache update: The nextCursor source is DB
-        if (nextCursor != null) {
-            opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_DB);
+        // A full BG3 page resumes at BG3, even when the lookahead row is from history.
+        if (hasMoreData && remaining == 0) {
+            nextCursor = inquiryCursor(todayTxns.getLast());
+            opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, queryCurrency, nextCursor, CURSOR_SOURCE_BG3);
         }
 
         return buildInquiryResponse(req, mergedTxns, acctInfo, req.getCurrency(), hasMoreData, nextCursor);
@@ -1082,18 +1075,14 @@ public class TransactionServiceImpl {
     /**
      * DATE_RANGE branch: Query historical transaction records from the DB using cursor-based pagination.
      */
-    private TransactionInquiryResponse handleDateRangeBranchForInquiry(TransactionInquiryRequest req, String accountId18, String currency,
+    private TransactionInquiryResponse handleDateRangeBranchForInquiry(String partyId, TransactionInquiryRequest req, String accountId18, String currency,
                                                                        Eh7e0Output acctInfo, String fromDate, String toDate, int limit, Long lastAlnovaRefNo) {
 
         log.info("DATE_RANGE branch: acct={}, currency={}, fromDate={}, toDate={}, lastAlnovaRefNo={}, limit={}",
                 accountId18, currency, fromDate, toDate, lastAlnovaRefNo, limit);
 
-        List<TransactionItem> txns = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(accountId18, historyCurrency(currency),
-                fromDate, toDate, lastAlnovaRefNo, limit + 1);
-        boolean hasMoreData = txns.size() > limit;
-        if (hasMoreData) {
-            txns = txns.subList(0, limit);
-        }
+        String queryCurrency = historyCurrency(currency);
+        List<TransactionItem> txns = batchTxnHistoryMapper.selectBatchTxnHistoryByCursor(accountId18, queryCurrency, fromDate, toDate, lastAlnovaRefNo, limit + 1);
 
         txns.forEach(t -> {
             if (t.getDescription() != null) t.setDescription(t.getDescription().trim());
@@ -1102,7 +1091,14 @@ public class TransactionServiceImpl {
             if (t.getTxnRef3() != null) t.setTxnRef3(t.getTxnRef3().trim());
         });
 
-        String nextCursor = hasMoreData ? inquiryCursor(txns.getLast()) : null;
+        boolean hasMoreData = txns.size() > limit;
+        String nextCursor = null;
+        if (hasMoreData) {
+            txns = txns.subList(0, limit);
+            if (!txns.isEmpty()) nextCursor = inquiryCursor(txns.getLast());
+            if (StringUtils.hasText(nextCursor)) opcodeMapping.putCursorSource(partyId, req.getAccountNumber(), accountId18, currency, nextCursor, CURSOR_SOURCE_DB);
+        }
+
         log.info("DATE_RANGE branch: resultCount={}, hasMoreData={}, nextCursor={}", txns.size(), hasMoreData, nextCursor);
 
         return buildInquiryResponse(req, txns, acctInfo, req.getCurrency(), hasMoreData, nextCursor);

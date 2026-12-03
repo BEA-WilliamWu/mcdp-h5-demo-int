@@ -17,6 +17,10 @@ The table reports local JMeter runs against service revision `dd5bdf9`, with the
 | S5 · Five concurrent users | **Pass** | Each of 5 users retrieved 255 transactions in 6 pages. All 30 page requests succeeded. |
 | S6 · Ten concurrent users | **Pass** | Each of 10 users retrieved 255 transactions in 6 pages. All 60 page requests succeeded. |
 
+The Statistics table counts page requests. S2 used 6 requests for 255 transactions and S3 used 9 for 407. The two S1 failures are the single-day date checks.
+
+![Local JMeter page request statistics for S1–S6](assets/bcoh2h-2436-jan13/local-s1-s6-jmeter.png)
+
 ## Pagination completeness and response time in UAT
 
 The retest used **13 January 2042 as the reference date for queries**. The shared UAT host date, deployed revision and source-ledger totals still require confirmation. The 12–13 January window contained 67 observable transactions, below the S2 volume requirement. The 9–13 January window contained 220 observable transactions, with 153 on 9 January and 67 on 13 January.
@@ -31,6 +35,8 @@ The retest used **13 January 2042 as the reference date for queries**. The share
 | Diagnostic · retrieved 220 | 10 | 50 | 1,394.15 ms | 9.84 | 5.171 s | 0/50 |
 
 The standard client queried 12–13 January and the diagnostic client queried 9–13 January. Each group used one test account. Users started together and each ran one measured inquiry without a warm-up. Failures in the table count page requests. A separate completeness check detected the early stop. With diagnostic continuation, P95 for retrieving all 220 transactions rose from **4.285 seconds** at five users to **5.171 seconds** at ten. The story defines no numerical response-time or throughput threshold.
+
+The dashboard below covers the UAT diagnostic client, which supplied its own cursors for S1, S4, S5 and S6. The [standard UAT client dashboard for S1–S6](assets/bcoh2h-2436-jan13/standard-jmeter.png) includes S2 and S3.
 
 ![Native JMeter report for diagnostic five-day page requests in UAT](assets/bcoh2h-2436-jan13/diagnostic-jmeter.png)
 

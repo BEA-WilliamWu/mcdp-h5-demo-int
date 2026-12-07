@@ -1,0 +1,9 @@
+Hi，麻烦协助在 OBDX_SIT2_PDB 初始化 OBDX PoC 的中间件 schema，前缀是 OBDXPOC。附件两份 SQL 请一并审核，但不要连续执行，顺序如下：
+
+审核通过后，先只执行 script_systemLoad.sql。 请重点确认前缀及对象无重名、+DATAC2 初始 490 MiB 及自动扩展设置（MAXSIZE UNLIMITED），以及对共享 RCU 注册表和角色的变更。执行成功后请通知我；如有报错或需调整，请先暂停。
+
+我在 App ECS 上做 Product Load。 请指定一个可登录该 PDB 的操作账号，通过密码库提供凭证，并确认它具备 CREATE SESSION、SELECT_CATALOG_ROLE、SELECT ANY DICTIONARY、对 SCHEMA_VERSION_REGISTRY 的 SELECT，以及 Product Load 所需的 REGISTRYACCESS 和 STBROLE。不需要提供 SYS 密码。
+
+请同时提供以下 9 个 schema 对应的密码库条目，密码须与第一份 SQL 执行时实际设置的一致：OBDXPOC_STB、OBDXPOC_WLS、OBDXPOC_WLS_RUNTIME、OBDXPOC_MDS、OBDXPOC_OPSS、OBDXPOC_IAU、OBDXPOC_IAU_APPEND、OBDXPOC_IAU_VIEWER、OBDXPOC_UMS。请勿在 Teams 发送明文密码。
+
+等我明确回复“Product Load 成功”后，请在同一 PDB 执行第二份 script_postDataLoad.sql，并回传 OBDXPOC 各组件的版本和最终状态。谢谢。

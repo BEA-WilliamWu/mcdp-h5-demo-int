@@ -1,0 +1,3330 @@
+SET VERIFY OFF;
+
+DECLARE
+    index_exist exception;
+    PRAGMA EXCEPTION_INIT (index_exist, -01921);
+BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE FMW_RO';
+    DBMS_OUTPUT.PUT_LINE (' Created ROLE FMW_RO ');
+EXCEPTION
+    WHEN index_exist THEN
+        DBMS_OUTPUT.PUT_LINE ('Cannot Create ROLE FMW_RO , role already exists ' || SQLCODE);
+        -- ignore this exception
+        null;
+    WHEN OTHERS THEN
+        DBMS_OUTPUT.PUT_LINE ('Cannot Create ROLE FMW_RO , ignoring error code ' || SQLCODE);
+        -- ignore any exception, possibly ORA-01031 to avoid failures .. 
+        null;
+END;
+
+/
+
+BEGIN
+    EXECUTE IMMEDIATE 'GRANT FMW_RO TO FUSION_RO';
+    DBMS_OUTPUT.PUT_LINE('Successful in GRANT FMW_RO TO FUSION_RO ');
+EXCEPTION
+    WHEN OTHERS THEN
+        DBMS_OUTPUT.PUT_LINE ('Cannot GRANT FMW_RO TO FUSION_RO ' || SQLCODE);
+        -- ignore any exception, possibly ORA-01031 to avoid failures .. 
+        null;
+END;
+
+/
+
+CREATE  TABLESPACE "OBDXPOC2_IAS_OPSS" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 60M REUSE  AUTOEXTEND ON  MAXSIZE  UNLIMITED  ;
+
+CREATE  TEMPORARY  TABLESPACE "OBDXPOC2_IAS_TEMP" EXTENT MANAGEMENT LOCAL  TEMPFILE '+DATAC2' SIZE 100M REUSE  AUTOEXTEND ON  NEXT 50M MAXSIZE  UNLIMITED  ;
+
+CREATE  TABLESPACE "OBDXPOC2_IAS_UMS" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 100M REUSE  AUTOEXTEND ON  NEXT 30M MAXSIZE  UNLIMITED  ;
+
+CREATE  TABLESPACE "OBDXPOC2_IAU" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 60M REUSE  AUTOEXTEND ON  MAXSIZE  UNLIMITED  ;
+
+CREATE  TABLESPACE "OBDXPOC2_MDS" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 100M REUSE  AUTOEXTEND ON  NEXT 50M MAXSIZE  UNLIMITED  ;
+
+CREATE  TABLESPACE "OBDXPOC2_STB" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 10M REUSE  AUTOEXTEND ON  NEXT 2M MAXSIZE  UNLIMITED  ;
+
+CREATE  TABLESPACE "OBDXPOC2_WLS" EXTENT MANAGEMENT LOCAL  AUTOALLOCATE  SEGMENT SPACE MANAGEMENT  AUTO  DATAFILE '+DATAC2' SIZE 60M REUSE  AUTOEXTEND ON  NEXT 10M MAXSIZE  UNLIMITED  ;
+
+---------------------------------------------------------
+---------- STB(Common Infrastructure Services) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='STB';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''STB'', ''Service Table'', ''OBDXPOC2'', ''STB'', ''STB'', ''OBDXPOC2_STB'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_STB : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_STB IDENTIFIED BY "&SCHEMA_PASSWORD" DEFAULT TABLESPACE OBDXPOC2_STB TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT connect TO OBDXPOC2_STB
+/
+
+GRANT create table TO OBDXPOC2_STB
+/
+
+GRANT select on schema_version_registry to OBDXPOC2_STB
+/
+
+ALTER USER OBDXPOC2_STB QUOTA unlimited ON OBDXPOC2_STB
+/
+
+DECLARE
+BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE STBROLE';
+EXCEPTION
+    WHEN OTHERS THEN  NULL;
+END;
+
+/
+
+SET ECHO ON
+/
+
+SET FEEDBACK 1
+/
+
+SET NUMWIDTH 10
+/
+
+SET LINESIZE 80
+/
+
+SET TRIMSPOOL ON
+/
+
+SET TAB OFF
+/
+
+SET PAGESIZE 100
+/
+
+ALTER SESSION SET CURRENT_SCHEMA=OBDXPOC2_STB
+/
+
+CREATE TABLE "SERVICETABLE"
+(
+  "ID" VARCHAR2(200) PRIMARY KEY,
+  "STYPE" VARCHAR2(50) NOT NULL,
+  "ENDPOINT" CLOB NOT NULL,
+  "LASTUPDATED" TIMESTAMP NOT NULL,
+  "PROMOTED" CHAR(1) check (PROMOTED in ( 'Y', 'N' )) NOT NULL,
+  "VALID" CHAR(1) check (VALID in ( 'Y', 'N' )) NOT NULL
+) tablespace OBDXPOC2_STB
+/
+
+CREATE INDEX SERVICETABLE_IDX ON SERVICETABLE(STYPE)
+/
+
+CREATE TABLE "COMPONENT_SCHEMA_INFO"
+(
+  "SCHEMA_USER"     VARCHAR2(100) NOT NULL,
+  "SCHEMA_PASSWORD" BLOB ,
+  "COMP_ID" VARCHAR2(100) NOT NULL,
+  "PREFIX_NAME"     VARCHAR2(100) ,
+  "DB_HOSTNAME"     VARCHAR2(255) ,
+  "DB_SERVICE"      VARCHAR2(200) ,
+  "DB_PORTNUMBER"   VARCHAR2(10),
+  "DATABASE_NAME"   VARCHAR2(200),
+  "STATUS"          VARCHAR2(20),  
+  "URL"             VARCHAR2(4000),
+  "CONNPROPS" BLOB  
+) tablespace OBDXPOC2_STB
+/
+
+CREATE INDEX COMPONENT_SCHEMA_INFO_IDX ON COMPONENT_SCHEMA_INFO(SCHEMA_USER)
+/
+
+CREATE OR REPLACE FUNCTION FUSION_RO_EXISTS (columnname IN VARCHAR2, columnnames IN VARCHAR2)
+  RETURN boolean
+AS
+  -- exclude these columns from all of the secured views
+  v_columns  VARCHAR2(32767) := 'CREATOR,MODIFIER,CREATED_BY,UPDATED_BY,MODIFIED_BY';
+  v_delim    VARCHAR2(10) := ',';
+  v_length   NUMBER := LENGTH(v_delim);
+  v_i        NUMBER;
+BEGIN
+
+  IF columnnames IS NOT NULL THEN
+    v_columns := columnnames || ','  || v_columns;
+  END IF;
+
+  v_columns := v_columns || v_delim;
+  LOOP
+    v_i := INSTR(v_columns, v_delim);
+    EXIT WHEN NVL(v_i, 0) = 0;
+
+    IF columnname = TRIM(SUBSTR(v_columns, 1, v_i - v_length)) THEN
+        RETURN TRUE;
+    END IF;
+
+    v_columns := SUBSTR(v_columns, v_i + v_length);
+  END LOOP;
+
+  RETURN FALSE;
+
+END FUSION_RO_EXISTS;
+
+/
+
+CREATE OR REPLACE PROCEDURE FUSION_RO_CREATE_VIEW (tablename in VARCHAR2, viewname in VARCHAR2, exclude_columnnames in VARCHAR2) IS
+       v_stmt VARCHAR2(20000);
+
+       CURSOR COLUMN_NAME_cursor IS
+       SELECT utc.TABLE_NAME, utc.COLUMN_NAME FROM user_tab_columns utc
+       WHERE utc.table_name = tablename;
+
+BEGIN
+       FOR columnname_rec IN COLUMN_NAME_cursor
+       LOOP
+           IF FUSION_RO_EXISTS(columnname_rec.COLUMN_NAME, exclude_columnnames) = FALSE THEN
+                 v_stmt := v_stmt || ', ' || columnname_rec.COLUMN_NAME;
+           END IF;
+       END LOOP;
+
+       IF LENGTH(v_stmt) > 1 THEN
+           BEGIN
+               v_stmt := 'CREATE OR REPLACE VIEW ' || viewname || ' AS SELECT'
+                 || SUBSTR(v_stmt, 2) || ' FROM ' || tablename;
+
+               EXECUTE immediate v_stmt;
+           EXCEPTION
+               WHEN OTHERS THEN
+                   DBMS_OUTPUT.PUT_LINE('Failed in ' || v_stmt || 'SQLCODE' || SQLCODE);
+           END;
+       ELSE
+           DBMS_OUTPUT.PUT_LINE('View ' || viewname || ' NOT created because Table ' || tablename || ' NOT FOUND');
+       END IF;
+END FUSION_RO_CREATE_VIEW;
+
+/
+
+CREATE OR REPLACE PROCEDURE FUSION_RO_CREATE_GRANT_VIEWS(fmw_role in VARCHAR2, fa_name in VARCHAR2) AS
+       v_stmt VARCHAR2(20000);
+       count_array integer := 0;
+
+       tablename_array dbms_sql.varchar2_table;
+       viewname_array dbms_sql.varchar2_table;
+       exclude_columnnames_array dbms_sql.varchar2_table;
+
+BEGIN
+       count_array := count_array + 1;
+       tablename_array(count_array) :='SERVICETABLE';
+       viewname_array(count_array) := 'SERVICETABLE_SEC';
+       exclude_columnnames_array(count_array) := NULL;
+   
+       FOR I IN 1 .. count_array
+       LOOP
+
+                FUSION_RO_CREATE_VIEW(tablename_array(I), viewname_array(I), exclude_columnnames_array(I));
+                BEGIN
+                  v_stmt := 'GRANT SELECT ON ' || viewname_array(I) || ' TO ' || fmw_role;
+                  EXECUTE IMMEDIATE (v_stmt);
+                  DBMS_OUTPUT.PUT_LINE('Successful in ' || v_stmt);
+                EXCEPTION
+                  WHEN OTHERS THEN -- ignoring possible privilege issues
+                  DBMS_OUTPUT.PUT_LINE('Failed in ' || v_stmt || ' SQLCODE ' || SQLCODE);
+                END;
+
+
+       END LOOP;
+       DBMS_OUTPUT.PUT_LINE(  ' END of FUSION_RO_CREATE_GRANT_VIEWS ');
+
+END FUSION_RO_CREATE_GRANT_VIEWS;
+
+/
+
+DECLARE
+  FMW_ROLE VARCHAR2(200);
+  FA_NAME VARCHAR2(200);
+BEGIN
+  FMW_ROLE := 'FMW_RO';
+  FA_NAME := 'FUSION_RO';
+
+  FUSION_RO_CREATE_GRANT_VIEWS(
+    FMW_ROLE => FMW_ROLE,
+    FA_NAME => FA_NAME
+  );
+END;
+
+/
+
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON OBDXPOC2_STB.COMPONENT_SCHEMA_INFO TO STBROLE
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''STB'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_STB
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- STB(Common Infrastructure Services) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- IAU_APPEND(Audit Services Append) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='IAU_APPEND';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''IAU_APPEND'', ''Audit Service Append'', ''OBDXPOC2'', ''IAU_APPEND'', ''IAU_APPEND'', ''OBDXPOC2_IAU_APPEND'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+SET ECHO ON
+/
+
+SET FEEDBACK 1
+/
+
+SET NUMWIDTH 10
+/
+
+SET LINESIZE 80
+/
+
+SET TRIMSPOOL ON
+/
+
+SET TAB OFF
+/
+
+SET PAGESIZE 100
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_IAU_APPEND : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_IAU_APPEND
+IDENTIFIED BY &SCHEMA_PASSWORD
+DEFAULT TABLESPACE OBDXPOC2_IAU
+TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT RESOURCE TO OBDXPOC2_IAU_APPEND
+/
+
+GRANT UNLIMITED TABLESPACE to OBDXPOC2_IAU_APPEND
+/
+
+GRANT CONNECT to OBDXPOC2_IAU_APPEND
+/
+
+GRANT CREATE TABLE TO OBDXPOC2_IAU_APPEND
+/
+
+GRANT CREATE MATERIALIZED VIEW TO OBDXPOC2_IAU_APPEND
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''IAU_APPEND'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_IAU_APPEND
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- IAU_APPEND(Audit Services Append) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- IAU_VIEWER(Audit Services Viewer) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='IAU_VIEWER';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''IAU_VIEWER'', ''Audit Service Viewer'', ''OBDXPOC2'', ''IAU_VIEWER'', ''IAU_VIEWER'', ''OBDXPOC2_IAU_VIEWER'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_IAU_VIEWER : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_IAU_VIEWER
+IDENTIFIED BY &SCHEMA_PASSWORD
+DEFAULT TABLESPACE OBDXPOC2_IAU
+TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT RESOURCE TO OBDXPOC2_IAU_VIEWER
+/
+
+GRANT UNLIMITED TABLESPACE to OBDXPOC2_IAU_VIEWER
+/
+
+GRANT CONNECT to OBDXPOC2_IAU_VIEWER
+/
+
+GRANT CREATE VIEW to OBDXPOC2_IAU_VIEWER
+/
+
+GRANT CREATE SYNONYM TO OBDXPOC2_IAU_VIEWER
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''IAU_VIEWER'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_IAU_VIEWER
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- IAU_VIEWER(Audit Services Viewer) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- MDS(Metadata Services) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='MDS';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''MDS'', ''Metadata Services'', ''OBDXPOC2'', ''MDS'', ''MDS'', ''OBDXPOC2_MDS'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_MDS : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_MDS IDENTIFIED BY "&SCHEMA_PASSWORD" DEFAULT TABLESPACE OBDXPOC2_MDS TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT connect TO OBDXPOC2_MDS
+/
+
+GRANT create type TO OBDXPOC2_MDS
+/
+
+GRANT create procedure TO OBDXPOC2_MDS
+/
+
+GRANT create table TO OBDXPOC2_MDS
+/
+
+GRANT create sequence TO OBDXPOC2_MDS
+/
+
+GRANT create view TO OBDXPOC2_MDS
+/
+
+GRANT execute on dbms_lob to OBDXPOC2_MDS
+/
+
+ALTER USER OBDXPOC2_MDS QUOTA unlimited ON OBDXPOC2_MDS
+/
+
+DECLARE
+    cnt           NUMBER;
+
+    package_not_found EXCEPTION;
+    PRAGMA EXCEPTION_INIT(package_not_found, -00942);
+
+    insufficient_privs EXCEPTION;
+    PRAGMA EXCEPTION_INIT(insufficient_privs, -01031);
+BEGIN
+
+    cnt := 0;
+    SELECT count(*) INTO cnt FROM dba_tab_privs WHERE grantee = 'PUBLIC'
+               AND owner='SYS' AND table_name='DBMS_OUTPUT'
+               AND privilege='EXECUTE';
+    IF (cnt = 0) THEN
+        -- Grant MDS user execute on dbms_output only if PUBLIC
+        -- doesn't have the privilege.
+        EXECUTE IMMEDIATE 'GRANT execute ON dbms_output TO OBDXPOC2_MDS';
+    END IF;
+
+    cnt := 0;
+    SELECT count(*) INTO cnt FROM dba_tab_privs WHERE grantee = 'PUBLIC'
+               AND owner='SYS' AND table_name='DBMS_STATS'
+               AND privilege='EXECUTE';
+    IF (cnt = 0) THEN
+        -- Grant MDS user execute on dbms_stats only if PUBLIC
+        -- doesn't have the privilege.
+        EXECUTE IMMEDIATE 'GRANT execute ON dbms_stats TO OBDXPOC2_MDS';
+    END IF;
+
+    EXCEPTION
+       -- If the user doesn't have privilege to access dbms_* package,
+       -- database will report that the package cannot be found. RCU
+       -- even doesn't throw the exception to the user, since ORA-00942
+       -- is an ignored error defined in its global configuration xml
+      -- file. 
+       WHEN package_not_found THEN
+           RAISE insufficient_privs;
+       WHEN OTHERS THEN
+           RAISE;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''MDS'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_MDS
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- MDS(Metadata Services) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- WLS(WebLogic Services) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='WLS';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''WLS'', ''WebLogic Services'', ''OBDXPOC2'', ''WLS'', ''WLS'', ''OBDXPOC2_WLS'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''WLS'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_WLS
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY SET status=''VALID'', modified=CURRENT_TIMESTAMP WHERE comp_id=''WLS'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='WLS_RUNTIME';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''WLS_RUNTIME'', ''WebLogic Services Runtime'', ''OBDXPOC2'', ''WLS_RUNTIME'', ''WLS_RUNTIME'', ''OBDXPOC2_WLS_RUNTIME'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_WLS : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_WLS IDENTIFIED BY &SCHEMA_PASSWORD DEFAULT TABLESPACE OBDXPOC2_WLS TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT connect TO OBDXPOC2_WLS
+/
+
+GRANT create type TO OBDXPOC2_WLS
+/
+
+GRANT create procedure TO OBDXPOC2_WLS
+/
+
+GRANT create table TO OBDXPOC2_WLS
+/
+
+GRANT create sequence TO OBDXPOC2_WLS
+/
+
+GRANT create any index to OBDXPOC2_WLS
+/
+
+GRANT create any trigger to OBDXPOC2_WLS
+/
+
+GRANT create any table to OBDXPOC2_WLS
+/
+
+GRANT create any view to OBDXPOC2_WLS
+/
+
+ALTER USER OBDXPOC2_WLS QUOTA unlimited ON OBDXPOC2_WLS
+/
+
+accept ADDITIONAL_SCHEMA_PASSWORD1 char prompt "Enter the schema password for user OBDXPOC2_WLS_RUNTIME : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_WLS_RUNTIME IDENTIFIED BY &ADDITIONAL_SCHEMA_PASSWORD1 DEFAULT TABLESPACE OBDXPOC2_WLS TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT connect TO OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create type TO OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create procedure TO OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create table TO OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create sequence TO OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create any index to OBDXPOC2_WLS_RUNTIME
+/
+
+GRANT create any trigger to OBDXPOC2_WLS_RUNTIME
+/
+
+ALTER USER OBDXPOC2_WLS_RUNTIME QUOTA unlimited ON OBDXPOC2_WLS
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''WLS_RUNTIME'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_WLS
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- WLS(WebLogic Services) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- UCSUMS(User Messaging Service) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='UCSUMS';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''UCSUMS'', ''User Messaging Service'', ''OBDXPOC2'', ''UCSUMS'', ''UCSUMS'', ''OBDXPOC2_UMS'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+define schema_user = OBDXPOC2_UMS
+
+define schema_password = &SCHEMA_PASSWORD
+
+define default_tablespace = OBDXPOC2_IAS_UMS
+
+define temp_tablespace = OBDXPOC2_IAS_TEMP
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_UMS : " hide;
+begin
+ execute immediate 'create user OBDXPOC2_UMS identified by &SCHEMA_PASSWORD'; 
+end;
+
+/
+
+alter user OBDXPOC2_UMS default tablespace OBDXPOC2_IAS_UMS
+/
+
+alter user OBDXPOC2_UMS temporary tablespace OBDXPOC2_IAS_TEMP
+/
+
+alter user OBDXPOC2_UMS quota unlimited on OBDXPOC2_IAS_UMS
+/
+
+grant CREATE SESSION to OBDXPOC2_UMS
+/
+
+grant CREATE TABLE to OBDXPOC2_UMS
+/
+
+grant execute on sys.dbms_aq to OBDXPOC2_UMS
+/
+
+grant execute on sys.dbms_aqadm to OBDXPOC2_UMS
+/
+
+grant aq_administrator_role to OBDXPOC2_UMS
+/
+
+grant aq_user_role to OBDXPOC2_UMS
+/
+
+grant CREATE VIEW TO OBDXPOC2_UMS
+/
+
+grant CREATE MATERIALIZED VIEW TO OBDXPOC2_UMS
+/
+
+ALTER SESSION SET CURRENT_SCHEMA=OBDXPOC2_UMS
+
+/
+
+CREATE TABLE ACCESS_POINT
+(
+    IDENTIFIER VARCHAR2(512) NOT NULL,
+    AP_TYPE VARCHAR2(32),
+    DELIVERY_TYPE VARCHAR2(32) NOT NULL,
+    ADDRESS_VALUE VARCHAR2(512) NOT NULL,
+    KEYWORD VARCHAR2(350),
+    METADATA BLOB
+)
+/
+
+ALTER TABLE ACCESS_POINT
+    ADD CONSTRAINT ACCESS_POINT_PK PRIMARY KEY (IDENTIFIER)
+/
+
+CREATE TABLE ADDRESS
+(
+    ADDR_ID VARCHAR2(64) NOT NULL,
+    DELIVERY_TYPE VARCHAR2(32),
+    FAILOVER_ADDRESS_ID VARCHAR2(64),
+    METADATA BLOB,
+    ORIGINAL_RECIPIENT VARCHAR2(64),
+    SUCCESS_STATUS VARCHAR2(128),
+    TIMEOUT NUMBER,
+    TYPE VARCHAR2(32),
+    VALUE VARCHAR2(512),
+    RECIPIENT_ID VARCHAR2(64),
+    ADDRESS_STRING VARCHAR2(512),
+    CREATION_DATE TIMESTAMP
+)
+/
+
+ALTER TABLE ADDRESS
+    ADD CONSTRAINT ADDRESS_PK PRIMARY KEY (ADDR_ID)
+/
+
+CREATE INDEX ADDRESS_FAILOVER_ADDRESS_IDX ON ADDRESS
+    (FAILOVER_ADDRESS_ID )
+/
+
+CREATE TABLE CLIENT
+(
+    APPLICATION_NAME VARCHAR2(128) NOT NULL,
+    TIME_STAMP TIMESTAMP,
+    LOCK_VERSION NUMBER(12,0),
+    AUTHORIZATION_ID VARCHAR2(128)
+)
+/
+
+ALTER TABLE CLIENT
+    ADD CONSTRAINT CLIENT_PK PRIMARY KEY (APPLICATION_NAME)
+/
+
+CREATE TABLE CLIENT_ACCESS_POINT
+(
+    ACCESS_POINT VARCHAR2(512) NOT NULL,
+    APPLICATION_NAME VARCHAR2(128) NOT NULL,
+    APPLICATION_INSTANCE_NAME VARCHAR2(128) NOT NULL,
+    AUTHORIZATION_ID VARCHAR2(128)
+)
+/
+
+ALTER TABLE CLIENT_ACCESS_POINT
+    ADD CONSTRAINT CLIENT_ACCESS_POINT_PK PRIMARY KEY (ACCESS_POINT, APPLICATION_INSTANCE_NAME)
+/
+
+CREATE TABLE CLIENT_INSTANCE
+(
+    ID VARCHAR2(256) NOT NULL,
+    CLIENT_ID VARCHAR2(128),
+    INSTANCE_NAME VARCHAR2(256)
+)
+/
+
+ALTER TABLE CLIENT_INSTANCE
+    ADD CONSTRAINT CLIENT_INSTANCE_PK PRIMARY KEY (ID)
+/
+
+CREATE TABLE CLIENT_PARAMETER
+(
+    CLIENT_ID VARCHAR2(128) NOT NULL,
+    PARAMETER_ID VARCHAR2(256) NOT NULL
+)
+/
+
+ALTER TABLE CLIENT_PARAMETER ADD CONSTRAINT CLIENT_PARAMETER_PARAM_ID_UQ UNIQUE
+    (PARAMETER_ID )
+/
+
+CREATE TABLE CLIENT_QUEUE
+(
+    APPLICATION_NAME VARCHAR2(128),
+    QUEUE_ID VARCHAR2(128)
+)
+/
+
+CREATE TABLE CLIENT_SESSION
+(
+    APPLICATION_NAME VARCHAR2(128) NOT NULL,
+    INSTANCE_NAME VARCHAR2(256),
+    ADDRESS VARCHAR2(512) NOT NULL,
+    EXPIRATION TIMESTAMP
+)
+/
+
+ALTER TABLE CLIENT_SESSION
+    ADD CONSTRAINT CLIENT_SESSION_PK PRIMARY KEY (APPLICATION_NAME, ADDRESS)
+/
+
+CREATE TABLE DELIVERY_ATTEMPT
+(
+    ADDR_CHAIN_ID VARCHAR2(128),
+    ADDRESS_ID VARCHAR2(128),
+    CURRENT_STATUS_ID VARCHAR2(128),
+    DELIVERY_ID VARCHAR2(1024) NOT NULL,
+    DELIVERY_STATE VARCHAR2(32),
+    FAILOVER_ORDER NUMBER,
+    GMID VARCHAR2(512),
+    HEAD_FLAG NUMBER(1),
+    MID VARCHAR2(512),
+    NEXT_DELIVERY VARCHAR2(512),
+    ORIGINAL_RECIPIENT VARCHAR2(64),
+    SENDER_ADDRESS VARCHAR2(128),
+    TIME_STAMP TIMESTAMP,
+    TOTAL_FAILOVERS NUMBER,
+    CURRENT_RESEND NUMBER,
+    MAX_RESEND NUMBER
+)
+/
+
+ALTER TABLE DELIVERY_ATTEMPT
+    ADD CONSTRAINT DELIVERY_ATTEMPT_PK PRIMARY KEY (DELIVERY_ID)
+/
+
+CREATE INDEX DELIVERY_ATTEMPT_MID_IDX ON DELIVERY_ATTEMPT
+    (MID )
+/
+
+CREATE UNIQUE INDEX DELIVERY_ATTEMPT_GMID_UQ ON DELIVERY_ATTEMPT
+    (GMID )
+/
+
+CREATE TABLE DELIVERY_CONTEXT
+(
+    MID VARCHAR2(512) NOT NULL,
+    NS_INSTANCE VARCHAR2(128),
+    APPLICATION VARCHAR2(128),
+    APPLICATION_INSTANCE VARCHAR2(256),
+    DRIVER VARCHAR2(512),
+    OPERATION VARCHAR2(64),
+    TIME_STAMP TIMESTAMP
+)
+/
+
+ALTER TABLE DELIVERY_CONTEXT
+    ADD CONSTRAINT DELIVERY_CONTEXT_PK PRIMARY KEY (MID)
+/
+
+CREATE TABLE DRIVER
+(
+    CAPABILITY VARCHAR2(64),
+    DRIVER_NAME VARCHAR2(512) NOT NULL,
+    LOCK_VERSION NUMBER(12,0),
+    SPEED NUMBER,
+    COST NUMBER,
+    SUPPORTS_CANCEL NUMBER(1),
+    SUPPORTS_REPLACE NUMBER(1),
+    SUPPORTS_STATUS_POLLING NUMBER(1),
+    SUPPORTS_TRACKING NUMBER(1),
+    CHECKSUM NUMBER,
+    DEFAULT_SENDER VARCHAR2(128),
+    MIME_TYPES VARCHAR2(512),
+    ENCODINGS VARCHAR2(512),
+    PROTOCOLS VARCHAR2(512),
+    CARRIERS VARCHAR2(512),
+    DELIVERY_TYPES VARCHAR2(512),
+    STATUS_TYPES VARCHAR2(1024),
+    SENDER_ADDRESSES VARCHAR2(1024)
+)
+/
+
+ALTER TABLE DRIVER
+    ADD CONSTRAINT DRIVER_PK PRIMARY KEY (DRIVER_NAME)
+/
+
+CREATE TABLE DRIVER_QUEUE
+(
+    DRIVER_NAME VARCHAR2(512),
+    QUEUE_ID VARCHAR2(128)
+)
+/
+
+CREATE TABLE DRIVER_SESSION
+(
+    DRIVER_NAME VARCHAR2(512),
+    ADDRESS VARCHAR2(512) NOT NULL,
+    EXPIRATION TIMESTAMP
+)
+/
+
+ALTER TABLE DRIVER_SESSION
+    ADD CONSTRAINT DRIVER_SESSION_PK PRIMARY KEY (ADDRESS)
+/
+
+CREATE TABLE FILTER
+(
+    PATTERN VARCHAR2(1024),
+    FIELD_TYPE VARCHAR2(64),
+    FIELD_NAME VARCHAR2(128),
+    ACTION VARCHAR2(64),
+    APPLICATION_NAME VARCHAR2(128) NOT NULL,
+    ORDINAL NUMBER NOT NULL
+)
+/
+
+ALTER TABLE FILTER
+    ADD CONSTRAINT FILTER_PK PRIMARY KEY (APPLICATION_NAME, ORDINAL)
+/
+
+CREATE TABLE MESSAGE
+(
+    INFO_ACCEPT_DATE TIMESTAMP,
+    INFO_APPLICATION_NAME VARCHAR2(128),
+    INFO_CARRIER_NAME VARCHAR2(128),
+    INFO_CHUNK_SIZE NUMBER,
+    INFO_CORRELATION_ID VARCHAR2(128),
+    INFO_COST_LEVEL NUMBER,
+    INFO_DELAY NUMBER,
+    INFO_DELIVERY_TYPE VARCHAR2(64),
+    INFO_DRIVER VARCHAR2(512),
+    INFO_EXPIRATION NUMBER,
+    INFO_FROM_ADDRESS VARCHAR2(512),
+    INFO_GATEWAY_ID VARCHAR2(512),
+    INFO_INSTANCE_NAME VARCHAR2(256),
+    INFO_MAX_CHUNKS NUMBER,
+    INFO_PRIORITY VARCHAR2(64),
+    INFO_PROTOCOL VARCHAR2(64),
+    INFO_RELIABILITY VARCHAR2(64),
+    INFO_SESSION_TYPE VARCHAR2(64),
+    INFO_SPEED_LEVEL NUMBER,
+    INFO_STATUS_LEVEL VARCHAR2(64),
+    INFO_TRACKING VARCHAR2(64),
+    INFO_MAX_RESEND NUMBER,
+    INFO_PROFILE_ID VARCHAR2(128),
+    MESSAGE_ID VARCHAR2(512) NOT NULL,
+    MESSAGE_OBJECT BLOB,
+    VALID_FLAG VARCHAR2(20),
+    MESSAGE_AUTH_ID VARCHAR2(128),
+    CREATION_DATE TIMESTAMP
+)
+PARTITION BY RANGE (INFO_ACCEPT_DATE)
+       INTERVAL(NUMTOYMINTERVAL(3, 'MONTH'))
+       (PARTITION ums_p0 VALUES LESS THAN (TIMESTAMP' 1900-01-01 00:00:00'))
+/
+
+ALTER TABLE MESSAGE
+    ADD CONSTRAINT MESSAGE_PK PRIMARY KEY (MESSAGE_ID)
+/
+
+CREATE TABLE MESSAGE_TRANSFORM
+(
+    TRANSFORM_KEY VARCHAR2(144) NOT NULL,
+    TRANSFORM_MESSAGE_ID VARCHAR2(512) NOT NULL
+)
+/
+
+ALTER TABLE MESSAGE_TRANSFORM
+    ADD CONSTRAINT MESSAGE_TRANSFORM_PK PRIMARY KEY (TRANSFORM_KEY)
+/
+
+ALTER TABLE MESSAGE_TRANSFORM ADD CONSTRAINT MESSAGE_TRANSFORM_MSG_ID_UQ UNIQUE
+    (TRANSFORM_MESSAGE_ID )
+/
+
+CREATE TABLE PARAMETER
+(
+    ID VARCHAR2(256) NOT NULL,
+    PARAM_NAME VARCHAR2(128) NOT NULL,
+    PARAM_VALUE VARCHAR2(256)
+)
+/
+
+ALTER TABLE PARAMETER
+    ADD CONSTRAINT PARAMETER_PK PRIMARY KEY (ID)
+/
+
+CREATE TABLE QUEUE
+(
+    QCF_JNDI_NAME VARCHAR2(256),
+    QCF_OBJECT BLOB,
+    QUEUE_JNDI_NAME VARCHAR2(256),
+    QUEUE_OBJECT BLOB,
+    QUEUE_ID VARCHAR2(128) NOT NULL
+)
+/
+
+ALTER TABLE QUEUE
+    ADD CONSTRAINT QUEUE_PK PRIMARY KEY (QUEUE_ID)
+/
+
+CREATE TABLE STATUS
+(
+    ADDRESS_ID VARCHAR2(128),
+    CONTENT VARCHAR2(1024),
+    DRIVER VARCHAR2(512),
+    FAILOVER_ORDER NUMBER,
+    FAILOVER_STATUS_ID VARCHAR2(128),
+    GATEWAY_ID VARCHAR2(512),
+    MESSAGE_ID VARCHAR2(512),
+    METADATA BLOB,
+    RECIPIENT_ID VARCHAR2(128),
+    STATUS_DATE TIMESTAMP,
+    STATUS_ID VARCHAR2(128) NOT NULL,
+    TOTAL_FAILOVERS NUMBER,
+    MAX_RESEND NUMBER,
+    CURRENT_RESEND NUMBER,
+    TYPE VARCHAR2(128)
+)
+PARTITION BY RANGE (STATUS_DATE)
+       INTERVAL(NUMTOYMINTERVAL(3, 'MONTH'))
+       (PARTITION ums_p0 VALUES LESS THAN (TIMESTAMP' 1900-01-01 00:00:00'))
+/
+
+ALTER TABLE STATUS
+    ADD CONSTRAINT STATUS_PK PRIMARY KEY (STATUS_ID)
+/
+
+CREATE TABLE STATUS_ORPHAN
+(
+    GMID VARCHAR2(512) NOT NULL,
+    STATUS_ID VARCHAR2(128) NOT NULL
+)
+/
+
+CREATE INDEX STATUS_ORPHAN_GMID_IDX ON STATUS_ORPHAN
+    (GMID )
+/
+
+CREATE TABLE DEVICE_ADDRESS
+(
+    ID VARCHAR2(128) NOT NULL,
+    USER_GUID VARCHAR2(128) NOT NULL,
+    NAME VARCHAR2(128) NOT NULL,
+    ADDRESS VARCHAR2(512) NOT NULL,
+    DEFAULT_ADDRESS VARCHAR2(1) DEFAULT 'N',
+    CARRIER VARCHAR2(256),
+    ENCODING VARCHAR2(64),
+    DELIVERY_INFO VARCHAR2(64),
+    DELIVERY_MODE VARCHAR2(64) NOT NULL,
+    DESCRIPTION VARCHAR2(2000),
+    CREATED TIMESTAMP,
+    LAST_MODIFIED TIMESTAMP,
+    VERSION NUMBER(10,0),
+    VALID VARCHAR2(1) DEFAULT 'N',
+    UDEV_ID VARCHAR2(128),
+    TYPE VARCHAR2(10) DEFAULT 'UCP',
+    REFERENCE_KEY VARCHAR2(256),
+    METADATA BLOB,
+    EXT_DATE TIMESTAMP,
+    EXT_CHAR1 VARCHAR2(2000),
+    EXT_CHAR2 VARCHAR2(2000),
+    EXT_CHAR3 VARCHAR2(2000)
+)
+/
+
+ALTER TABLE DEVICE_ADDRESS
+    ADD CONSTRAINT DEVICE_ADDRESS_PK PRIMARY KEY (ID)
+/
+
+ALTER TABLE DEVICE_ADDRESS ADD CONSTRAINT DEVICE_ADDRESS_USER_NAME_UQ UNIQUE
+    (USER_GUID , NAME )
+/
+
+CREATE INDEX DEVICE_ADDRESS_UDEV_ID_IDX ON DEVICE_ADDRESS
+    (UDEV_ID )
+/
+
+CREATE INDEX DEVICE_ADDRESS_ADDRS_DELIV ON DEVICE_ADDRESS
+    (ADDRESS , DELIVERY_MODE )
+/
+
+ALTER TABLE DEVICE_ADDRESS
+    ADD CONSTRAINT DEVICE_ADDRESS_VALID_CK CHECK (VALID IN ('Y', 'N'))
+/
+
+ALTER TABLE DEVICE_ADDRESS
+    ADD CONSTRAINT DEVICE_ADDRESS_DEFAULT_ADDR_CK CHECK (DEFAULT_ADDRESS IN ('Y', 'N'))
+/
+
+ALTER TABLE DEVICE_ADDRESS
+    ADD CONSTRAINT DEVICE_ADDRESS_TYPE_CK CHECK (TYPE IN ('UCP', 'IDM'))
+/
+
+CREATE TABLE RULE_SET
+(
+    USER_GUID VARCHAR2(128) NOT NULL,
+    PROFILE_ID VARCHAR2(128) DEFAULT 'defaultId' NOT NULL,
+    MEDIA_TYPE_ID NUMBER(3) DEFAULT 1 NOT NULL,
+    FILTER_XML CLOB,
+    FILTER_XML_UCP CLOB,
+    RL CLOB,
+    RULE_SESSION BLOB,
+    DESCRIPTION VARCHAR2(2000),
+    CREATED TIMESTAMP,
+    LAST_MODIFIED TIMESTAMP,
+    VERSION NUMBER(10,0),
+    VALID VARCHAR2(1) DEFAULT 'N',
+    EXT_DATE TIMESTAMP,
+    EXT_CHAR1 VARCHAR2(2000),
+    EXT_CHAR2 VARCHAR2(2000),
+    EXT_CHAR3 VARCHAR2(2000)
+)
+/
+
+ALTER TABLE RULE_SET
+    ADD CONSTRAINT RULE_SET_PK PRIMARY KEY (USER_GUID, PROFILE_ID, MEDIA_TYPE_ID)
+/
+
+ALTER TABLE RULE_SET
+    ADD CONSTRAINT RULE_SET_VALID_CK CHECK (VALID IN ('Y', 'N'))
+/
+
+CREATE TABLE UCP_MEDIA_TYPE
+(
+    ID NUMBER(3) NOT NULL,
+    NAME VARCHAR2(32) NOT NULL
+)
+/
+
+ALTER TABLE UCP_MEDIA_TYPE
+    ADD CONSTRAINT UCP_MEDIA_TYPE_PK PRIMARY KEY (ID)
+/
+
+CREATE TABLE UCP_USER_ATTRIBUTE
+(
+    USER_GUID VARCHAR2(128) NOT NULL,
+    NAME VARCHAR2(256) NOT NULL,
+    VALUE VARCHAR2(2000),
+    CREATED TIMESTAMP,
+    LAST_MODIFIED TIMESTAMP,
+    VERSION NUMBER(10,0)
+)
+/
+
+ALTER TABLE UCP_USER_ATTRIBUTE
+    ADD CONSTRAINT UCP_USER_ATTRIBUTE_PK PRIMARY KEY (USER_GUID, NAME)
+/
+
+CREATE TABLE USER_DEVICE
+(
+    ID VARCHAR2(128) NOT NULL,
+    USER_GUID VARCHAR2(128) NOT NULL,
+    NAME VARCHAR2(128) NOT NULL,
+    DESCRIPTION VARCHAR2(2000),
+    CREATED TIMESTAMP,
+    LAST_MODIFIED TIMESTAMP,
+    VERSION NUMBER(10,0),
+    VALID VARCHAR2(1) DEFAULT 'N'
+)
+/
+
+ALTER TABLE USER_DEVICE
+    ADD CONSTRAINT USER_DEVICE_PK PRIMARY KEY (ID)
+/
+
+ALTER TABLE USER_DEVICE ADD CONSTRAINT USER_DEVICE_USER_GUID_NAME_UQ UNIQUE
+    (USER_GUID , NAME )
+/
+
+ALTER TABLE USER_DEVICE
+    ADD CONSTRAINT USER_DEVICE_VALID_CK CHECK (VALID IN ('Y', 'N'))
+/
+
+CREATE TABLE PATCH_VERSION
+(
+    ID NUMBER(38,0) NOT NULL,
+    VERSION NUMBER(38,0) NOT NULL,
+    UPDATED_DATE TIMESTAMP
+)
+/
+
+ALTER TABLE PATCH_VERSION
+    ADD CONSTRAINT PATCH_VERSION_PK PRIMARY KEY (ID, VERSION)
+/
+
+CREATE TABLE DRIVERCONFIG
+(
+    ID NUMBER(38,0) NOT NULL,
+    VERSION NUMBER(38,0) NOT NULL,
+    CONFIGURATION CLOB,
+    UPDATED_DATE TIMESTAMP,
+    UPDATED_BY VARCHAR2(50)
+)
+/
+
+ALTER TABLE DRIVERCONFIG
+    ADD CONSTRAINT DRIVERCONFIG_PK PRIMARY KEY (ID, VERSION)
+/
+
+CREATE TABLE DRIVERCONFIG_ARCHIVE
+(
+    VERSION NUMBER(38,0) NOT NULL,
+    CONFIGURATION CLOB,
+    UPDATED_DATE TIMESTAMP,
+    UPDATED_BY VARCHAR2(50)
+)
+/
+
+ALTER TABLE DRIVERCONFIG_ARCHIVE
+    ADD CONSTRAINT DRIVERCONFIG_ARCHIVE_PK PRIMARY KEY (VERSION)
+/
+
+CREATE TABLE DRIVERPROPERTIES
+(
+    DRIVERNAME VARCHAR2(250),
+    PROPERTYNAME VARCHAR2(250),
+    PROPERTYVALUE VARCHAR2(250)
+)
+/
+
+ALTER TABLE DRIVERPROPERTIES
+    ADD CONSTRAINT DRIVERPROPERTIES_PK PRIMARY KEY (DRIVERNAME, PROPERTYNAME)
+/
+
+ALTER TABLE ADDRESS
+    ADD CONSTRAINT ADDRESS_FAILOVER_ADDRESS FOREIGN KEY (FAILOVER_ADDRESS_ID) REFERENCES ADDRESS (ADDR_ID)
+/
+
+ALTER TABLE RULE_SET
+    ADD CONSTRAINT RULE_SET_FK2 FOREIGN KEY (MEDIA_TYPE_ID) REFERENCES UCP_MEDIA_TYPE (ID)
+/
+
+INSERT INTO PATCH_VERSION (ID,VERSION,UPDATED_DATE) VALUES(1,1,SYSDATE)
+
+/
+
+UPDATE PATCH_VERSION SET VERSION =2 WHERE ID=1
+
+/
+
+INSERT INTO UCP_MEDIA_TYPE (ID, NAME) VALUES(1,'MESSAGING')
+
+/
+
+INSERT INTO UCP_MEDIA_TYPE (ID, NAME) VALUES(2,'VOICE_CALL')
+
+/
+
+DEFINE schema_user = OBDXPOC2_UMS
+
+ALTER SESSION SET CURRENT_SCHEMA=OBDXPOC2_UMS
+/
+
+BEGIN
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMAppDefRcvT1',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMAppDefRcvQ1', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMAppDefRcvT1' , max_retries => 2);
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineCmdT',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineCmdQ', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineCmdT', max_retries => 2);
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineSndT1',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineSndQ1', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineSndT1', max_retries => 2);
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineRcvT1',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineRcvQ1', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEngineRcvT1', max_retries => 2);
+
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMWSRcvT1',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMWSRcvQ1', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMWSRcvT1', max_retries => 2);
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+	queue_table => 'OBDXPOC2_UMS' || '.OraSDPMDriverDefSndT1',
+	queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+	sort_list => 'PRIORITY,ENQ_TIME',
+	multiple_consumers => false,
+	compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMDriverDefSndQ1', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMDriverDefSndT1', max_retries => 2);
+
+DBMS_AQADM.CREATE_QUEUE_TABLE(
+    queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEnginePendRcvQT',
+    queue_payload_type => 'SYS.AQ$_JMS_MESSAGE',
+    sort_list => 'PRIORITY,ENQ_TIME',
+    multiple_consumers => false,
+    compatible => '10.0');
+DBMS_AQADM.CREATE_QUEUE( queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEnginePendingRcvQ', queue_table => 'OBDXPOC2_UMS' || '.OraSDPMEnginePendRcvQT', max_retries => 2);
+
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMAPPDEFRCVT1_I';    
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMDRIVERDEFSNDT1_I';      
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMENGINECMDT_I';      
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMENGINEPENDRCVQT_I';  
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMENGINERCVT1_I';     
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMENGINESNDT1_I';      
+EXECUTE IMMEDIATE 'DROP INDEX AQ$_ORASDPMWSRCVT1_I';         
+
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMAPPDEFRCVT1_I     ON ORASDPMAPPDEFRCVT1     (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMDRIVERDEFSNDT1_I  ON ORASDPMDRIVERDEFSNDT1  (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMENGINEPENDRCVQT_I ON ORASDPMENGINEPENDRCVQT (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMENGINECMDT_I      ON ORASDPMENGINECMDT      (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMENGINERCVT1_I     ON  ORASDPMENGINERCVT1    (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';	 
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMENGINESNDT1_I     ON ORASDPMENGINESNDT1     (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';  
+EXECUTE IMMEDIATE 'CREATE INDEX AQ$_ORASDPMWSRCVT1_I         ON ORASDPMWSRCVT1         (Q_NAME, STATE, CORRID, PRIORITY, ENQ_TIME, STEP_NO, CHAIN_NO, LOCAL_ORDER_NO)';
+
+
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMAppDefRcvQ1');
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.AQ$_OraSDPMAppDefRcvT1_E', dequeue => TRUE, enqueue => FALSE);
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineCmdQ');
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineSndQ1');
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEngineRcvQ1');
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMEnginePendingRcvQ');
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMWSRcvQ1');
+
+DBMS_AQADM.START_QUEUE(queue_name => 'OBDXPOC2_UMS' || '.OraSDPMDriverDefSndQ1');
+END;
+
+/
+
+DEFINE schema_user = OBDXPOC2_UMS
+
+ALTER SESSION SET CURRENT_SCHEMA=OBDXPOC2_UMS
+/
+
+CREATE OR REPLACE PACKAGE UMS_CLEANUP AS
+
+	-- Main purge procedure
+	PROCEDURE PURGE (days_of_retention IN NUMBER);
+
+	-- procedure to update MESSGAGE, DELIVERY_CONTEXT, and ADDRESS tables
+	procedure update_message_date(cut_off_time IN date);
+
+	-- Procedure to purge MESSAGE table
+	procedure purge_message(cut_off_time IN date);
+
+	-- procedures to update ADRESS table failoverchains
+	procedure update_failover_address(cut_off_time IN date);
+	
+	procedure update_failover_address2(cut_off_time IN date);
+	
+	-- procedure to decouple adresses from failover addresses in ADDRESS table
+	procedure decouple_failover_address(cut_off_time IN date);
+	
+	-- procedure to purge ADDRESS table
+	procedure purge_address(cut_off_time IN date);
+	
+	-- procedure to purge STATUS table
+	procedure purge_status(cut_off_time IN date);
+	
+	-- procedure to purge DELIVERY_CONTEXT table
+	procedure purge_delivery_context(cut_off_time IN date);
+	
+	-- procedure to purge DELIVERY_ATTEMPT table
+	procedure purge_delivery_attempt(cut_off_time IN date);
+
+
+END UMS_CLEANUP;
+
+/
+
+show errors;
+/
+
+CREATE OR REPLACE PACKAGE BODY UMS_CLEANUP AS
+
+	-- Main purge procedure
+	PROCEDURE PURGE (days_of_retention IN NUMBER) AS
+
+		cut_off_date DATE;
+		nrows	NUMBER;
+
+		BEGIN
+
+		DBMS_OUTPUT.put_line(CHR(10));
+
+		if(days_of_retention < 7) then
+			DBMS_OUTPUT.put_line('ERROR:  Parameter "days_of_retention" is too short. The minimum value allowed is 7 days.');
+			goto endp;		
+		end if;
+
+		DBMS_OUTPUT.put_line('------ Before Purge ---------');
+		DBMS_OUTPUT.put_line(CHR(10));
+
+		select count(1) into nrows from MESSAGE;
+		DBMS_OUTPUT.put_line('MESSAGE table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from ADDRESS;
+		DBMS_OUTPUT.put_line('ADDRESS table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from DELIVERY_ATTEMPT;
+		DBMS_OUTPUT.put_line('DELIVERY_ATTEMPT table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from STATUS;
+		DBMS_OUTPUT.put_line('STATUS table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from DELIVERY_CONTEXT;
+		DBMS_OUTPUT.put_line('DELIVERY_CONTEXT table:'|| CHR(9) || nrows || ' rows');
+
+		cut_off_date := sysdate - days_of_retention;
+
+		DBMS_OUTPUT.put_line(CHR(10));
+
+		DBMS_OUTPUT.put_line('Cut-off date/time is:  ' || to_char(cut_off_date, 'YYYY-MM-DD HH24:MI:SS'));
+		DBMS_OUTPUT.put_line('All records created prior to that point will be DELETED permanently.');
+
+		-- -------------------- Update MESSAGE table ---------------------
+		DBMS_OUTPUT.put_line('**** Update MESSAGE, CONTEXT, ADDRESS table for different times. Please wait ...');
+		update_message_date(cut_off_date);
+
+		-- -------------------- Purge MESSAGE table ---------------------
+		DBMS_OUTPUT.put_line('**** Purging MESSAGE table. Please wait ...');
+		purge_message(cut_off_date);
+
+		-- -------------------- Purge ADDRESS table ---------------------
+		DBMS_OUTPUT.put_line('**** Purging ADDRESS table. Please wait ...');
+
+		update DELIVERY_ATTEMPT set time_stamp = cut_off_date - 1
+		where MID in (select unique MID from DELIVERY_CONTEXT where TIME_STAMP < cut_off_date)
+		  and time_stamp is null;
+
+		-- -------------------- Delete addresses ---------------------	
+		update_failover_address(cut_off_date);
+		update_failover_address2(cut_off_date);
+		decouple_failover_address(cut_off_date);
+		purge_address(cut_off_date);
+
+		-- -------------------- Purge DELIVERY_ATTEMPT table ---------------------
+		DBMS_OUTPUT.put_line('**** Purging DELIVERY_ATTEMPT table. Please wait ...');
+		purge_delivery_attempt(cut_off_date);
+
+		-- -------------------- Purge STATUS table ---------------------
+		DBMS_OUTPUT.put_line('**** Purging STATUS table. Please wait ...');
+		purge_status(cut_off_date);
+
+		-- -------------------- Purge DELIVERY_CONTEXT table ---------------------
+		DBMS_OUTPUT.put_line('**** Purging DELIVERY_CONTEXT table. Please wait ...');
+		purge_delivery_context(cut_off_date);
+
+		DBMS_OUTPUT.put_line('**** Purge completed.');
+		DBMS_OUTPUT.put_line(CHR(10));
+		DBMS_OUTPUT.put_line('------ After Purge ---------');
+		DBMS_OUTPUT.put_line(CHR(10));
+
+		nrows := 0;
+		select count(1) into nrows from MESSAGE;
+		DBMS_OUTPUT.put_line('MESSAGE table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from ADDRESS;
+		DBMS_OUTPUT.put_line('ADDRESS table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from DELIVERY_ATTEMPT;
+		DBMS_OUTPUT.put_line('DELIVERY_ATTEMPT table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from STATUS;
+		DBMS_OUTPUT.put_line('STATUS table:'|| CHR(9) || nrows || ' rows');
+
+		nrows := 0;
+		select count(1) into nrows from DELIVERY_CONTEXT;
+		DBMS_OUTPUT.put_line('DELIVERY_CONTEXT table:'|| CHR(9) || nrows || ' rows');
+
+	<<endp>>	
+		DBMS_OUTPUT.put_line(CHR(10));
+
+		END PURGE;
+
+        -- Procedure to change date/timestamp to ATTEMPT timestamp for inconsistent dates
+        procedure update_message_date(cut_off_time IN date) IS
+                CURSOR C1 is
+                    select da.mid, da.TIME_STAMP, da.sender_address, da.address_id from 
+                        DELIVERY_ATTEMPT da, DELIVERY_CONTEXT dc where
+                        da.mid = dc.mid and da.TIME_STAMP >= cut_off_time and dc.TIME_STAMP < cut_off_time;
+
+                CURSOR C2 IS
+                    Select da.mid, da.TIME_STAMP, da.sender_address, da.address_id from 
+                        DELIVERY_ATTEMPT da, MESSAGE msg where
+			msg.CREATION_DATE is null;
+
+                msg_id  VARCHAR2(512);
+                msg_time TIMESTAMP(6);
+                sender_addr VARCHAR2(128);
+                recip_addr VARCHAR2(128);
+                lv_commit_size NUMBER := 100;
+                lv_count NUMBER := 0;
+
+        BEGIN
+
+                FOR record IN C1 LOOP
+                    msg_id := record.mid;
+                    msg_time := record.TIME_STAMP;
+                    sender_addr := record.sender_address;
+                    recip_addr := record.address_id;
+
+                    update DELIVERY_CONTEXT set TIME_STAMP = msg_time where
+                        mid = msg_id;
+
+                    update MESSAGE set CREATION_DATE = msg_time where 
+                        message_id = msg_id;
+
+                    update ADDRESS set CREATION_DATE = msg_time where
+                        addr_id = sender_addr;
+
+                    update ADDRESS set CREATION_DATE = msg_time where
+                        addr_id = recip_addr;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+
+		FOR record IN C2 LOOP
+
+                    msg_id := record.mid;
+                    msg_time := record.TIME_STAMP;
+                    sender_addr := record.sender_address;
+                    recip_addr := record.address_id;
+
+
+                    update MESSAGE set CREATION_DATE = msg_time where 
+                        message_id = msg_id;
+
+                    update ADDRESS set CREATION_DATE = msg_time where
+                        addr_id = sender_addr;
+
+                    update ADDRESS set CREATION_DATE = msg_time where
+                        addr_id = recip_addr;
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;	
+	
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END update_message_date;
+
+ 
+	-- Procedure to purge MESSAGE table
+	procedure purge_message(cut_off_time IN date) IS
+		CURSOR C1 is
+		    Select m.message_id from MESSAGE m, DELIVERY_CONTEXT dc where
+			m.message_id = dc.mid and dc.TIME_STAMP < cut_off_time;
+
+		msg_id	VARCHAR2(512);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+
+	BEGIN
+
+		FOR record IN C1 LOOP
+		    msg_id := record.message_id;
+
+		    delete from MESSAGE where message_id = msg_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END purge_message;
+	
+
+	-- Procedure to change date/timestamp to preserve failoverchains
+  	procedure update_failover_address(cut_off_time IN date) IS
+  
+		CURSOR C1 IS
+			select unique addr_id from ADDRESS where failover_address_id in (select unique addr_id from ADDRESS where creation_date > cut_off_time) and creation_date < cut_off_time;
+
+		a_id	VARCHAR2(64);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		DBMS_OUTPUT.put_line('Update addresses...');
+
+		FOR record IN C1 LOOP
+		    a_id := record.addr_id;
+		    update ADDRESS set CREATION_DATE = cut_off_time + 1 where addr_id = a_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END update_failover_address;
+
+  procedure update_failover_address2(cut_off_time IN date) IS
+  
+		CURSOR C1 IS
+        	select unique addr_id from ADDRESS where failover_address_id is null and addr_id in (select unique failover_address_id from ADDRESS where creation_date > cut_off_time) and creation_date < cut_off_time;
+
+		a_id	VARCHAR2(64);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		DBMS_OUTPUT.put_line('Update addresses 2...');
+
+		FOR record IN C1 LOOP
+		    a_id := record.addr_id;
+		    update ADDRESS set CREATION_DATE = cut_off_time + 1 where addr_id = a_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+          		commit;
+
+          		DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+		DBMS_OUTPUT.put_line(lv_count);
+
+
+	END update_failover_address2;
+
+	-- procedure to decouple adresses from failover addresses in ADDRESS table
+	procedure decouple_failover_address(cut_off_time IN date) IS
+
+		CURSOR C1 IS
+			select addr_id from address where
+                            failover_address_id is not null and CREATION_DATE < cut_off_time;
+
+		a_id	VARCHAR2(64);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		DBMS_OUTPUT.put_line('Decouple adresses from failover addresses...');
+
+		FOR record IN C1 LOOP
+		    a_id := record.addr_id;
+        update ADDRESS set failover_address_id = null where addr_id = a_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END decouple_failover_address;
+	
+	-- procedure to purge senders from ADDRESS table
+	procedure purge_address(cut_off_time IN date) IS
+
+		CURSOR C1 IS
+			Select addr_id from address where
+                            CREATION_DATE < cut_off_time;
+
+		a_id	VARCHAR2(64);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		DBMS_OUTPUT.put_line('Deleting addresses from ADDRESS table...');
+
+		FOR record IN C1 LOOP
+		    a_id := record.addr_id;
+
+		    delete from ADDRESS where addr_id = a_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END purge_address;
+	
+
+	-- procedure to purge STATUS table
+	procedure purge_status(cut_off_time IN date) IS
+
+		CURSOR C1 IS
+			Select STATUS_ID from status 
+			where STATUS_DATE < cut_off_time;
+
+
+		s_id	VARCHAR2(128);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		FOR record IN C1 LOOP
+		    s_id := record.status_id;
+
+		    delete from status where status_id = s_id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END purge_status;
+	
+	-- procedure to purge DELIVERY_CONTEXT table
+	procedure purge_delivery_context(cut_off_time IN date) IS
+
+		CURSOR C1 IS
+			Select MID from DELIVERY_CONTEXT 
+			where TIME_STAMP < cut_off_time;
+
+
+		id	VARCHAR2(512);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		FOR record IN C1 LOOP
+		    id := record.mid;
+
+		    delete from DELIVERY_CONTEXT where mid = id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END purge_delivery_context;
+	
+
+	-- procedure to purge DELIVERY_ATTEMPT table
+	procedure purge_delivery_attempt(cut_off_time IN date) IS
+
+		CURSOR C1 IS
+			Select DELIVERY_ID from DELIVERY_ATTEMPT 
+			where TIME_STAMP < cut_off_time;
+
+
+		id	VARCHAR2(1024);
+		lv_commit_size NUMBER := 100;
+		lv_count NUMBER := 0;		
+	BEGIN
+
+		FOR record IN C1 LOOP
+		    id := record.DELIVERY_ID;
+
+		    delete from DELIVERY_ATTEMPT where DELIVERY_ID = id;
+
+		    lv_count := lv_count + 1;
+		    if mod(lv_count, lv_commit_size) = 0 then
+			commit;
+
+			DBMS_OUTPUT.put_line(lv_count);
+
+		    end if;            
+
+		END LOOP;
+		commit;		
+
+		DBMS_OUTPUT.put_line(lv_count);
+
+	END purge_delivery_attempt;
+	
+
+END UMS_CLEANUP;
+
+
+/
+
+show errors;
+/
+
+CREATE OR REPLACE PACKAGE UMS_CLEANUP_PARALLEL AS
+
+	--  purge hardcoded to 270 days
+  procedure purge;
+
+	-- Main purge procedure
+  procedure purge_days (days_of_retention IN NUMBER);
+
+  -- drop task and ignore error
+  procedure remove_existing_task(l_task IN varchar2);
+
+	-- Procedure to purge table as parallel task
+  procedure parallel_task(l_task IN varchar2, l_tablename IN varchar2, l_sql_stmt IN varchar2);
+
+	-- procedure to report table row counts
+  procedure get_table_count(task_name IN varchar2, prefix_msg IN varchar2);
+
+END UMS_CLEANUP_PARALLEL;
+
+/
+
+show errors;
+/
+
+CREATE OR REPLACE PACKAGE BODY UMS_CLEANUP_PARALLEL AS
+    
+  g_retention_days NUMBER;
+
+  --  Purge all UMS tables data that are older than 9 months (sysdate - 270)
+	procedure purge AS
+  BEGIN
+    purge_days(270);
+  END purge; 
+
+	-- Main purge procedure
+	procedure purge_days (days_of_retention IN NUMBER) AS
+
+    SQUOTE constant char := CHR(39);
+    cut_off_date_str VARCHAR2(1000);
+    cut_off_date_clause VARCHAR2(1000);
+    cut_off_date1_clause VARCHAR2(1000);
+
+	BEGIN
+
+    DBMS_OUTPUT.enable(NULL);
+    g_retention_days := days_of_retention;
+
+    IF days_of_retention < 7 THEN
+      DBMS_OUTPUT.put_line('ERROR:  Parameter <days_of_retention> is too short. The minimum value allowed is 7 days.');
+      goto endp;    
+    END IF;
+
+		DBMS_OUTPUT.put_line('**** Begin Purge *****');
+
+    -- Hard code to save 9 months of data 270 days
+		cut_off_date_str := to_char(sysdate - days_of_retention, 'YYYY-MM-DD');
+		cut_off_date_clause :=  'to_date(' || SQUOTE || cut_off_date_str || SQUOTE || ',' || SQUOTE || 'YYYY-MM-DD' || SQUOTE || ') ';
+		cut_off_date1_clause :=  'to_date(' || SQUOTE || to_char(sysdate - (days_of_retention+1), 'YYYY-MM-DD') || SQUOTE || ',' || SQUOTE || 'YYYY-MM-DD' || SQUOTE || ') ';
+
+		DBMS_OUTPUT.put_line('All records created prior to ' || cut_off_date_str || ' will be DELETED permanently.');
+
+		-- -------------------- Purge MESSAGE table --------------------
+		parallel_task('purge_message_task',
+                  'MESSAGE',
+                  'delete from MESSAGE where rowid BETWEEN :start_id AND :end_id 
+                   AND message_id in (select mid from DELIVERY_CONTEXT WHERE TIME_STAMP < ' || cut_off_date_clause || ')');
+
+		-- -------------------- Purge ADDRESS table ---------------------
+    parallel_task('update_delivery_attempt_task',
+                  'DELIVERY_ATTEMPT',
+                  'update DELIVERY_ATTEMPT set time_stamp = ' || cut_off_date1_clause || ' where rowid BETWEEN :start_id AND :end_id 
+                   AND time_stamp is null 
+                   AND MID in (select unique MID from DELIVERY_CONTEXT where TIME_STAMP < ' || cut_off_date_clause || ')'); 
+
+		--1-------------------- Delete recipient addresses ---------------------	
+    parallel_task('purge_address_task_c1',
+                  'ADDRESS',
+                  'delete from ADDRESS where rowid BETWEEN :start_id AND :end_id 
+                   AND ORIGINAL_RECIPIENT in (select a.ORIGINAL_RECIPIENT from address a, status s where a.ORIGINAL_RECIPIENT = s.address_id and s.STATUS_DATE < ' ||  cut_off_date_clause || ')'); 
+
+    parallel_task('purge_address_task_c2',
+                  'ADDRESS',
+                  'delete from ADDRESS where rowid BETWEEN :start_id AND :end_id 
+                   AND addr_id in (select a.addr_id from  address a, status s where a.addr_id = s.address_id and s.STATUS_DATE < ' || cut_off_date_clause || ')'); 
+
+    parallel_task('purge_address_task_c3',
+                  'ADDRESS',
+                  'delete from ADDRESS where rowid BETWEEN :start_id AND :end_id 
+                   AND ORIGINAL_RECIPIENT in (select a.ORIGINAL_RECIPIENT from  address a, status s where a.ORIGINAL_RECIPIENT = s.recipient_id and s.STATUS_DATE < ' || cut_off_date_clause || ')'); 
+
+    parallel_task('purge_address_task_c4',
+                  'ADDRESS',
+                  'delete from ADDRESS where rowid BETWEEN :start_id AND :end_id 
+                   AND addr_id in (select a.addr_id from  address a, status s where a.addr_id = s.recipient_id and s.STATUS_DATE < ' || cut_off_date_clause || ')'); 
+
+
+		--2-------------------- Delete sender addresses  ---------------------	
+    parallel_task('purge_address_sender_task',
+                  'ADDRESS',
+                  'delete from ADDRESS where rowid BETWEEN :start_id AND :end_id 
+                   AND addr_id in (select a.addr_id from address a, delivery_attempt da where a.addr_id = da.sender_address and da.TIME_STAMP < ' || cut_off_date_clause || ')'); 
+
+
+		-- -------------------- Purge DELIVERY_ATTEMPT table ---------------------
+    parallel_task('purge_delivery_attempt_task',
+                  'DELIVERY_ATTEMPT',
+                  'delete from DELIVERY_ATTEMPT where rowid BETWEEN :start_id AND :end_id 
+                   AND TIME_STAMP < ' || cut_off_date_clause); 
+
+		-- -------------------- Purge STATUS table ---------------------
+    parallel_task('purge_status_task',
+                  'STATUS',
+                  'delete from STATUS where rowid BETWEEN :start_id AND :end_id 
+                   AND STATUS_DATE < ' || cut_off_date_clause); 
+
+		-- -------------------- Purge DELIVERY_CONTEXT table ---------------------
+    parallel_task('purge_delivery_context_task',
+                  'DELIVERY_CONTEXT',
+                  'delete from DELIVERY_CONTEXT where rowid BETWEEN :start_id AND :end_id 
+                   AND TIME_STAMP < ' || cut_off_date_clause); 
+
+
+		-- -------------------- Finish Purge ---------------------
+  <<endp>>
+		DBMS_OUTPUT.put_line(chr(13) || chr(10) || '**** Purge completed *****');
+  END purge_days;
+
+  procedure remove_existing_task(l_task IN varchar2) AS
+  BEGIN
+    -- drop task in case it already  exists
+    DBMS_PARALLEL_EXECUTE.drop_task(l_task);
+    EXCEPTION
+      WHEN OTHERS THEN
+        DBMS_OUTPUT.PUT_LINE(''); -- just ignore
+  END remove_existing_task;
+ 
+  procedure parallel_task(l_task IN varchar2,
+                          l_tablename IN varchar2,
+                          l_sql_stmt IN varchar2) IS
+
+    l_stmt       VARCHAR2(32767);
+    l_try        NUMBER;
+    l_status     NUMBER;
+    nrows        NUMBER;
+    days_of_retention NUMBER ;
+    retries_in PLS_INTEGER DEFAULT 2;
+    l_attempts PLS_INTEGER := 1;
+  BEGIN
+    -- drop task if it already exists
+    remove_existing_task(l_task);
+
+    DBMS_OUTPUT.put_line(chr(13)|| chr(10) || chr(13)|| chr(10) || '.......... Processing task ' || l_task || ' on table ' || l_tablename);
+    DBMS_OUTPUT.put_line(l_sql_stmt);
+    get_table_count(l_task, 'Before');
+
+    -- ------- task begins
+    DBMS_PARALLEL_EXECUTE.create_task (task_name => l_task);
+
+    DBMS_PARALLEL_EXECUTE.create_chunks_by_rowid(task_name => l_task,
+                   table_owner => 'FUSION_ORASDPM',
+                   table_name  => l_tablename,
+                   by_row      => FALSE,
+                   chunk_size  => 5000);
+
+    DBMS_PARALLEL_EXECUTE.run_task(task_name => l_task,
+           sql_stmt       => l_sql_stmt,
+           language_flag  => DBMS_SQL.NATIVE,
+           parallel_level => 10);
+
+    LOOP
+      EXIT WHEN DBMS_PARALLEL_EXECUTE.TASK_STATUS(l_task) = DBMS_PARALLEL_EXECUTE.FINISHED OR l_attempts > retries_in;
+            l_attempts := l_attempts + 1;
+      DBMS_PARALLEL_EXECUTE.RESUME_TASK(l_task);
+    END LOOP; 
+
+    commit; 
+
+    DBMS_PARALLEL_EXECUTE.drop_task(l_task);
+
+    get_table_count(l_task, 'After');
+
+    EXCEPTION
+      WHEN OTHERS THEN
+        DBMS_OUTPUT.PUT_LINE('An error occurred.' ||SQLCODE||' -ERROR- '|| SQLERRM);
+        DBMS_PARALLEL_EXECUTE.drop_task(l_task);
+
+  END  parallel_task; 
+
+
+  procedure get_table_count(task_name IN varchar2, prefix_msg IN varchar2) IS
+
+    l_query varchar2(500);
+    TYPE c IS REF CURSOR;
+    v_c    c;
+    v_col1       NUMBER;
+    v_col2       NUMBER;
+    v_col3       NUMBER;
+
+  begin
+    DBMS_OUTPUT.put_line(chr(13)|| chr(10) || 'Task ' || task_name || ' has these rows ' || prefix_msg || ' purging .......');
+
+    -- add a corresponding WHEN for each unique task name (one parallel_task() call) 
+    CASE
+      WHEN task_name = 'purge_message_task' THEN
+        l_query := 'select extract(year from dc.time_stamp) as MESSAGE_Year, extract(month from dc.time_stamp) as MESSAGE_Month, count(m.message_id)
+          from MESSAGE m, DELIVERY_CONTEXT dc
+          where m.message_id = dc.mid
+          group by rollup(extract(year from dc.time_stamp), extract(month from dc.time_stamp))
+          order by 1, 2';
+
+      WHEN task_name = 'update_delivery_attempt_task' THEN
+        l_query := 'select 0, 0, count(*)
+          from DELIVERY_ATTEMPT
+          where time_stamp is null and MID in (select unique MID from DELIVERY_CONTEXT where TIME_STAMP < sysdate - ' 
+          || g_retention_days || ')';
+
+      WHEN task_name = 'purge_address_task_c1' THEN
+        l_query := 'select extract(year from s.STATUS_DATE) as ADDRESS_Year, extract(month from s.STATUS_DATE) as ADDRESS_Month, count(a.ORIGINAL_RECIPIENT)
+          from address a, status s
+          where a.ORIGINAL_RECIPIENT = s.address_id
+          group by rollup(extract(year from s.STATUS_DATE), extract(month from s.STATUS_DATE))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_address_task_c2' THEN
+        l_query := 'select extract(year from s.STATUS_DATE) as ADDRESS_Year, extract(month from s.STATUS_DATE) as ADDRESS_Month, count(a.addr_id)
+          from address a, status s
+          where a.addr_id = s.address_id
+          group by rollup(extract(year from s.STATUS_DATE), extract(month from s.STATUS_DATE))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_address_task_c3' THEN
+        l_query := 'select extract(year from s.STATUS_DATE) as ADDRESS_Year, extract(month from s.STATUS_DATE) as ADDRESS_Month, count(a.ORIGINAL_RECIPIENT)
+          from address a, status s
+          where a.ORIGINAL_RECIPIENT = s.recipient_id
+          group by rollup(extract(year from s.STATUS_DATE), extract(month from s.STATUS_DATE))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_address_task_c4' THEN
+        l_query := 'select extract(year from s.STATUS_DATE) as ADDRESS_Year, extract(month from s.STATUS_DATE) as ADDRESS_Month, count(a.addr_id)
+          from address a, status s
+          where a.addr_id = s.recipient_id
+          group by rollup(extract(year from s.STATUS_DATE), extract(month from s.STATUS_DATE))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_address_sender_task' THEN
+        l_query := 'select extract(year from da.TIME_STAMP) as ADDRESS_Year, extract(month from da.TIME_STAMP) as ADDRESS_Month, count(a.addr_id)
+          from address a, delivery_attempt da
+          where a.addr_id = da.sender_address
+          group by rollup(extract(year from da.TIME_STAMP), extract(month from da.TIME_STAMP))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_delivery_attempt_task' THEN
+        l_query := 'select extract(year from time_stamp) as DELIVERY_ATTEMPT_Year, extract(month from time_stamp) as DELIVERY_ATTEMPT_Month, count(*)
+          from DELIVERY_ATTEMPT
+          group by rollup(extract(year from time_stamp), extract(month from time_stamp))
+          order by 1, 2'; 
+
+      WHEN task_name = 'purge_status_task' THEN
+        l_query := 'select extract(year from status_date) as STATUS_Year, extract(month from status_date) as STATUS_Month, count(*)
+          from STATUS
+          group by rollup(extract(year from status_date), extract(month from status_date))
+          order by 1, 2';
+
+      WHEN task_name = 'purge_delivery_context_task' THEN
+        l_query := 'select extract(year from time_stamp) as DELIVERY_CONTEXT_Year, extract(month from time_stamp) as DELIVERY_CONTEXT_Month, count(*)
+          from DELIVERY_CONTEXT
+          group by rollup(extract(year from time_stamp), extract(month from time_stamp))
+          order by 1, 2';
+    END CASE;
+    
+    OPEN v_c FOR l_query;
+    LOOP
+        FETCH v_c INTO v_col1, v_col2, v_col3;
+        EXIT WHEN v_c%NOTFOUND;
+        dbms_output.put_line('> ' || LPAD(NVL(to_char(v_col1), '****'), 6) || ' - ' 
+                                  || LPAD(NVL(to_char(v_col2), '**'  ), 2) || '  :  ' 
+                                  || v_col3 || ' rows');
+    END LOOP;
+    CLOSE v_c;
+
+  END;
+END UMS_CLEANUP_PARALLEL;
+
+/
+
+show errors;
+/
+
+DEFINE schema_user = OBDXPOC2_UMS
+
+SET SERVEROUTPUT ON;
+/
+
+SPOOL ./orasdpm_secureviews.log;
+/
+
+DECLARE
+
+PROCEDURE log_info (messageStr in VARCHAR2) IS
+BEGIN
+  dbms_output.put_line(messageStr);
+END log_info;
+
+
+FUNCTION FUSION_RO_getSecViewName( inTableName IN VARCHAR2 ) RETURN VARCHAR2 AS
+  roSecExt CONSTANT VARCHAR2(10) := '_SEC';
+  truncPos CONSTANT INTEGER := 13;
+  vRoSecViewName VARCHAR2(30);
+  vTableName VARCHAR2(30);
+  iMaxRoSecViewNameLength INTEGER;
+BEGIN
+  iMaxRoSecViewNameLength := 30 - LENGTH( roSecExt );
+  vTableName := inTableName;
+
+-- Replace trailing underscore with U character
+  VTableName := REGEXP_REPLACE( vTableName, '_$', 'U' );
+  IF ( LENGTH( vTableName ) <= iMaxRoSecViewNameLength ) THEN
+    RETURN vTableName || roSecExt;
+  END IF;
+
+-- Replace all underscores beyond the first one
+  vRoSecViewName :=
+  SUBSTR( vTableName, 1, ( INSTR( vTableName, '_' ) ) ) ||
+  REPLACE( SUBSTR( vTableName, ( INSTR( vTableName, '_' ) + 1 ) ), '_' , '');
+-- Truncate from middle if the view name is still too long..
+
+  IF ( LENGTH( vRoSecViewName ) > iMaxRoSecViewNameLength ) THEN
+    vRoSecViewName :=
+    SUBSTR( vRoSecViewName, 1, truncPos ) || 
+      SUBSTR( vRoSecViewName, truncPos + 1 + ( LENGTH( vRoSecViewName ) - iMaxRoSecViewNameLength ));
+  END IF;
+ 
+-- dbms_output.put_line(vRoSecViewName || roSecExt);
+  RETURN vRoSecViewName || roSecExt;
+
+END FUSION_RO_getSecViewName;
+
+FUNCTION FUSION_RO_EXISTS (columnname IN VARCHAR2, columnnames IN VARCHAR2)
+  RETURN boolean
+AS
+  -- exclude these columns from all of the secured views 
+  v_columns  VARCHAR2(32767) := 'CREATOR,MODIFIER,CREATED_BY,UPDATED_BY,MODIFIED_BY';
+  v_delim    VARCHAR2(10) := ',';
+  v_length   NUMBER := LENGTH(v_delim);
+  v_i        NUMBER;
+BEGIN
+
+  IF columnnames IS NOT NULL THEN
+    v_columns := columnnames || ','  || v_columns;
+  END IF;
+  
+  v_columns := v_columns || v_delim;   
+  LOOP
+    v_i := INSTR(v_columns, v_delim);
+    EXIT WHEN NVL(v_i, 0) = 0;
+
+    IF columnname = TRIM(SUBSTR(v_columns, 1, v_i - v_length)) THEN
+        RETURN TRUE;
+    END IF;
+
+    v_columns := SUBSTR(v_columns, v_i + v_length);
+  END LOOP;
+
+  RETURN FALSE;
+  
+END FUSION_RO_EXISTS;
+
+
+PROCEDURE FUSION_RO_CREATE_VIEW (in_owner in VARCHAR2, tablename in VARCHAR2, q_viewname in VARCHAR2, exclude_columnnames in VARCHAR2) IS 
+  v_stmt VARCHAR2(20000);
+   
+  CURSOR COLUMN_NAME_cursor IS 
+  SELECT COLUMN_NAME FROM DBA_TAB_COLUMNS WHERE TABLE_NAME = tablename and OWNER = upper(in_owner);
+   
+BEGIN
+  FOR columnname_rec IN COLUMN_NAME_cursor 
+  LOOP
+    IF FUSION_RO_EXISTS(columnname_rec.COLUMN_NAME, exclude_columnnames) = FALSE THEN
+      v_stmt := v_stmt || ', ' || columnname_rec.COLUMN_NAME;
+    END IF;
+  END LOOP;      
+   
+  IF LENGTH(v_stmt) > 1 THEN
+    BEGIN   
+      v_stmt := 'CREATE OR REPLACE VIEW ' || q_viewname || ' AS SELECT' 
+        || SUBSTR(v_stmt, 2) || ' FROM ' || in_owner || '.' || tablename;
+             
+      EXECUTE immediate v_stmt;
+      log_info('Successful in ' || v_stmt);
+    EXCEPTION
+      WHEN OTHERS THEN
+        log_info('Failed in ' || v_stmt || '-----' || SQLCODE  ||': ' || SQLERRM );
+    END;
+  ELSE 
+       log_info('View ' || q_viewname || ' NOT created because Table ' || tablename || ' NOT FOUND');       
+  END IF;
+END FUSION_RO_CREATE_VIEW;
+
+PROCEDURE FUSION_RO_TABLE_PRVI_COUNT(fmw_role in VARCHAR2) as 
+   v_stmt VARCHAR2(20000);
+   role_count integer := 0;
+BEGIN
+  v_stmt := 'SELECT count(*) FROM ROLE_TAB_PRIVS WHERE ROLE = ''' || fmw_role || '''';
+  EXECUTE IMMEDIATE v_stmt INTO role_count;
+  log_info('Number of table privileges granted to ' ||  fmw_role  || ' is ' || role_count );
+  EXCEPTION
+    WHEN OTHERS THEN
+     log_info(fmw_role || ' NOT FOUND ' || SQLCODE  ||': '||SQLERRM || ' ' || v_stmt);
+END;
+
+ 
+PROCEDURE FUSION_RO_CREATE_GRANT_VIEWS(fmw_role in VARCHAR2, fa_name in VARCHAR2, ums_schema_name in VARCHAR2) AS       
+   v_stmt VARCHAR2(20000);
+   fmw_count integer := 1;
+   fa_count integer := 0;
+   count_array integer := 0;
+   I integer := 0;
+
+   -- tablename_array and exclude_columnnames_array list tables/columns for which the data to be masked
+   tablename_array dbms_sql.varchar2_table;
+   exclude_columnnames_array dbms_sql.varchar2_table;
+   
+   viewname VARCHAR2(30) := null;
+   q_viewname VARCHAR2(100) := null;
+   q_tablename VARCHAR2(100) := null;
+   exclude_columnnames VARCHAR2(1000) := null;
+   
+BEGIN
+       log_info(chr(10) || '......... Managing Roles');
+       -- assume FMW_RO doesn't exist
+       BEGIN 
+           v_stmt := 'CREATE ROLE ' || fmw_role;
+           EXECUTE IMMEDIATE (v_stmt);
+           log_info('Successful in ' || v_stmt);
+           EXCEPTION
+                 WHEN OTHERS THEN
+                       log_info('Failed in ' || v_stmt || ' May be already exists ' || SQLCODE ||': '||SQLERRM);
+       END;
+        
+       -- check if FMW_RO is created 
+       BEGIN
+           v_stmt := 'SELECT count(*) FROM DBA_ROLES WHERE ROLE = ''' || fmw_role || '''';
+           EXECUTE IMMEDIATE (v_stmt) INTO fmw_count;
+           log_info('FOUND ' || fmw_role || ' in DBA_ROLES');
+           EXCEPTION
+                 WHEN OTHERS THEN
+                       log_info(fmw_role || ' NOT FOUND ' || SQLCODE  ||': ' || SQLERRM || ' ' || v_stmt);
+       END;
+ 
+       FUSION_RO_TABLE_PRVI_COUNT(fmw_role);
+
+       -- check grant FMW_RO to FUSION_RO, assume FUSION_RO is already there
+       BEGIN
+           v_stmt := 'GRANT ' || fmw_role || ' TO ' || fa_name;
+           EXECUTE IMMEDIATE (v_stmt);
+           log_info('Successful in ' || v_stmt);
+           EXCEPTION
+                 WHEN OTHERS THEN
+                       log_info('Failed in ' || v_stmt || ' ' || SQLCODE ||': '||SQLERRM);
+       END;
+
+        -- -- -- -- table list 
+        log_info(chr(10) || '......... Creating secure views');
+        fmw_count := 1;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'ACCESS_POINT';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'MESSAGE_TRANSFORM';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'STATUS_ORPHAN';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'UCP_MEDIA_TYPE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'PARAMETER';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'QUEUE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DRIVER_QUEUE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DRIVER_SESSION';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DELIVERY_CONTEXT';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'USER_DEVICE';
+        exclude_columnnames_array(count_array) := 'NAME,DESCRIPTION';
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT_INSTANCE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT_PARAMETER';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT_QUEUE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT_SESSION';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DELIVERY_ATTEMPT';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'UCP_USER_ATTRIBUTE';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'ADDRESS';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'FILTER';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'STATUS';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DEVICE_ADDRESS';
+        exclude_columnnames_array(count_array) := 'ADDRESS,DESCRIPTION';
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'CLIENT_ACCESS_POINT';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'RULE_SET';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'DRIVER';
+        exclude_columnnames_array(count_array) := NULL;
+
+        count_array := count_array + 1;
+        tablename_array(count_array) := 'MESSAGE';
+        exclude_columnnames_array(count_array) := 'MESSAGE_OBJECT';
+
+     -- start create views
+
+     FOR I IN 1 .. count_array
+     LOOP
+
+         q_tablename := ums_schema_name ||  '.' || tablename_array(I); 
+
+         viewname := FUSION_RO_getSecViewName(tablename_array(I));
+         q_viewname := ums_schema_name ||  '.' || viewname;
+
+         exclude_columnnames := exclude_columnnames_array(I);
+
+         FUSION_RO_CREATE_VIEW(ums_schema_name, tablename_array(I), q_viewname, exclude_columnnames);
+
+         IF (fmw_count != 0) THEN                
+             BEGIN             
+                 v_stmt := 'GRANT SELECT ON ' || q_viewname || ' TO ' || fmw_role;
+                 EXECUTE IMMEDIATE (v_stmt);
+                 log_info('Successful in ' || v_stmt || chr(10));
+             EXCEPTION
+                 WHEN OTHERS THEN
+                     log_info('Failed in ' || v_stmt || '-----' || SQLCODE  ||': ' || SQLERRM );
+             END;
+         END IF;               
+
+     END LOOP;      
+ 
+    FUSION_RO_TABLE_PRVI_COUNT(fmw_role);
+
+    log_info(chr(10) || '......... Task end');
+
+END FUSION_RO_CREATE_GRANT_VIEWS;
+
+--=================================================== 
+-- MAIN 
+--=================================================== 
+BEGIN
+
+  -- FMW_ROLE, FA_NAME
+  FUSION_RO_CREATE_GRANT_VIEWS('FMW_RO', 'FUSION_RO', 'OBDXPOC2_UMS');
+
+END;
+
+/
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''UCSUMS'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_UMS
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- UCSUMS(User Messaging Service) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- IAU(Audit Services) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='IAU';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''IAU'', ''Audit Service'', ''OBDXPOC2'', ''IAU'', ''IAU'', ''OBDXPOC2_IAU'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_IAU : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_IAU 
+    IDENTIFIED BY &SCHEMA_PASSWORD 
+    DEFAULT TABLESPACE OBDXPOC2_IAU 
+    TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP'; 
+end;
+
+/
+
+GRANT RESOURCE TO OBDXPOC2_IAU
+/
+
+GRANT UNLIMITED TABLESPACE to OBDXPOC2_IAU
+/
+
+GRANT CONNECT TO OBDXPOC2_IAU
+/
+
+GRANT CREATE TYPE TO OBDXPOC2_IAU
+/
+
+GRANT CREATE PROCEDURE TO OBDXPOC2_IAU
+/
+
+GRANT CREATE TABLE TO OBDXPOC2_IAU
+/
+
+GRANT CREATE SEQUENCE TO OBDXPOC2_IAU
+/
+
+GRANT CREATE SESSION TO OBDXPOC2_IAU
+/
+
+GRANT CREATE INDEXTYPE TO OBDXPOC2_IAU
+/
+
+GRANT CREATE SYNONYM TO OBDXPOC2_IAU
+/
+
+GRANT SELECT_CATALOG_ROLE to OBDXPOC2_IAU
+/
+
+GRANT SELECT ON SCHEMA_VERSION_REGISTRY TO OBDXPOC2_IAU
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_BASE FOR OBDXPOC2_IAU.IAU_BASE
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_BASE FOR OBDXPOC2_IAU.IAU_BASE
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.AdminServer FOR OBDXPOC2_IAU.AdminServer
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.AdminServer FOR OBDXPOC2_IAU.AdminServer
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.DIP FOR OBDXPOC2_IAU.DIP
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.DIP FOR OBDXPOC2_IAU.DIP
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.JPS FOR OBDXPOC2_IAU.JPS
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.JPS FOR OBDXPOC2_IAU.JPS
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OAAM FOR OBDXPOC2_IAU.OAAM
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OAAM FOR OBDXPOC2_IAU.OAAM
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OAM FOR OBDXPOC2_IAU.OAM
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OAM FOR OBDXPOC2_IAU.OAM
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OHSComponent FOR OBDXPOC2_IAU.OHSComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OHSComponent FOR OBDXPOC2_IAU.OHSComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OIDComponent FOR OBDXPOC2_IAU.OIDComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OIDComponent FOR OBDXPOC2_IAU.OIDComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OIF FOR OBDXPOC2_IAU.OIF
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OIF FOR OBDXPOC2_IAU.OIF
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OVDComponent FOR OBDXPOC2_IAU.OVDComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OVDComponent FOR OBDXPOC2_IAU.OVDComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OWSM_AGENT FOR OBDXPOC2_IAU.OWSM_AGENT
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OWSM_AGENT FOR OBDXPOC2_IAU.OWSM_AGENT
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.OWSM_PM_EJB FOR OBDXPOC2_IAU.OWSM_PM_EJB
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.OWSM_PM_EJB FOR OBDXPOC2_IAU.OWSM_PM_EJB
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.ReportsServerComponent FOR OBDXPOC2_IAU.ReportsServerComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.ReportsServerComponent FOR OBDXPOC2_IAU.ReportsServerComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.SOA_B2B FOR OBDXPOC2_IAU.SOA_B2B
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.SOA_B2B FOR OBDXPOC2_IAU.SOA_B2B
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.SOA_HCFP FOR OBDXPOC2_IAU.SOA_HCFP
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.SOA_HCFP FOR OBDXPOC2_IAU.SOA_HCFP
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.STS FOR OBDXPOC2_IAU.STS
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.STS FOR OBDXPOC2_IAU.STS
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.WS_PolicyAttachment FOR OBDXPOC2_IAU.WS_PolicyAttachment
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.WS_PolicyAttachment FOR OBDXPOC2_IAU.WS_PolicyAttachment
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.WebCacheComponent FOR OBDXPOC2_IAU.WebCacheComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.WebCacheComponent FOR OBDXPOC2_IAU.WebCacheComponent
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.WebServices FOR OBDXPOC2_IAU.WebServices
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.WebServices FOR OBDXPOC2_IAU.WebServices
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.xmlpserver FOR OBDXPOC2_IAU.xmlpserver
+/
+
+CREATE OR REPLACE SYNONYM OBDXPOC2_IAU_APPEND.xmlpserver FOR OBDXPOC2_IAU.xmlpserver
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_COMMON FOR OBDXPOC2_IAU.IAU_COMMON
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_COMMON FOR OBDXPOC2_IAU.IAU_COMMON
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_CUSTOM FOR OBDXPOC2_IAU.IAU_CUSTOM
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_CUSTOM FOR OBDXPOC2_IAU.IAU_CUSTOM
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_CUSTOM_01 FOR OBDXPOC2_IAU.IAU_CUSTOM_01
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_CUSTOM_01 FOR OBDXPOC2_IAU.IAU_CUSTOM_01
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_SCHEMA_VERSION FOR OBDXPOC2_IAU.IAU_SCHEMA_VERSION
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_SCHEMA_VERSION FOR OBDXPOC2_IAU.IAU_SCHEMA_VERSION
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_USERSESSION FOR OBDXPOC2_IAU.IAU_USERSESSION
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_USERSESSION FOR OBDXPOC2_IAU.IAU_USERSESSION
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_VIEWER.IAU_AUDITSERVICE FOR OBDXPOC2_IAU.IAU_AUDITSERVICE
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.IAU_AUDITSERVICE FOR OBDXPOC2_IAU.IAU_AUDITSERVICE
+/
+
+create or replace synonym OBDXPOC2_IAU_VIEWER.list_of_components for OBDXPOC2_IAU.list_of_components
+/
+
+create or replace synonym OBDXPOC2_IAU_APPEND.list_of_components for OBDXPOC2_IAU.list_of_components
+/
+
+create or replace synonym OBDXPOC2_IAU_VIEWER.attribute_value_pairs for OBDXPOC2_IAU.attribute_value_pairs
+/
+
+create or replace synonym OBDXPOC2_IAU_APPEND.attribute_value_pairs for OBDXPOC2_IAU.attribute_value_pairs
+/
+
+create or replace synonym OBDXPOC2_IAU_VIEWER.auditreports_pkg for OBDXPOC2_IAU.auditreports_pkg
+/
+
+create or replace synonym OBDXPOC2_IAU_APPEND.auditreports_pkg for OBDXPOC2_IAU.auditreports_pkg
+/
+
+create or replace synonym OBDXPOC2_IAU_VIEWER.list_of_events for OBDXPOC2_IAU.list_of_events
+/
+
+create or replace synonym OBDXPOC2_IAU_APPEND.list_of_events for OBDXPOC2_IAU.list_of_events
+/
+
+create or replace synonym OBDXPOC2_IAU_VIEWER.auditschema_pkg for OBDXPOC2_IAU.auditschema_pkg
+/
+
+create or replace synonym OBDXPOC2_IAU_APPEND.auditschema_pkg for OBDXPOC2_IAU.auditschema_pkg
+/
+
+CREATE or replace SYNONYM OBDXPOC2_IAU_APPEND.ID_SEQ FOR OBDXPOC2_IAU.ID_SEQ
+/
+
+CREATE or REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.IAU_DISP_NAMES_TL FOR OBDXPOC2_IAU.IAU_DISP_NAMES_TL
+/
+
+CREATE or REPLACE SYNONYM OBDXPOC2_IAU_APPEND.IAU_DISP_NAMES_TL FOR OBDXPOC2_IAU.IAU_DISP_NAMES_TL
+/
+
+CREATE or REPLACE SYNONYM OBDXPOC2_IAU_VIEWER.IAU_LOCALE_MAP_TL FOR OBDXPOC2_IAU.IAU_LOCALE_MAP_TL
+/
+
+CREATE or REPLACE SYNONYM OBDXPOC2_IAU_APPEND.IAU_LOCALE_MAP_TL FOR OBDXPOC2_IAU.IAU_LOCALE_MAP_TL
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''IAU'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_IAU
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- IAU(Audit Services) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+---------------------------------------------------------
+---------- OPSS(Oracle Platform Security Services) SECTION STARTS ----------
+---------------------------------------------------------
+
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD EDITION VARCHAR2(30)';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'ALTER TABLE '||loc||'.SCHEMA_VERSION_REGISTRY$ ADD backup CLOB';
+EXCEPTION WHEN OTHERS THEN NULL;
+END;
+END;
+
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  DECLARE
+    compCnt NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO compCnt FROM SCHEMA_VERSION_REGISTRY
+      WHERE MRC_NAME='OBDXPOC2' and COMP_ID='OPSS';
+    IF compCnt = 0 THEN
+      EXECUTE IMMEDIATE 'INSERT INTO '||loc||'.SCHEMA_VERSION_REGISTRY$ (comp_id, comp_name, mrc_name, mr_name, mr_type, owner, version, status, edition, custom1) VALUES (''OPSS'', ''Oracle Platform Security Services'', ''OBDXPOC2'', ''OPSS'', ''OPSS'', ''OBDXPOC2_OPSS'', ''14.1.2.0.0'', ''LOADING'', '''', 0)';
+    END IF;
+  END;
+END;
+
+/
+
+COMMIT
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE ROLE REGISTRYACCESS';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY$ TO REGISTRYACCESS';
+  EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON '||loc||'.SCHEMA_VERSION_REGISTRY TO REGISTRYACCESS';
+END;
+
+/
+
+COMMIT
+/
+
+accept SCHEMA_PASSWORD char prompt "Enter the schema password for user OBDXPOC2_OPSS : " hide;
+begin
+ execute immediate 'CREATE USER OBDXPOC2_OPSS 
+    IDENTIFIED BY "&SCHEMA_PASSWORD" 
+    DEFAULT TABLESPACE OBDXPOC2_IAS_OPSS 
+    TEMPORARY TABLESPACE OBDXPOC2_IAS_TEMP '; 
+end;
+
+/
+
+GRANT CREATE CLUSTER, 
+    CREATE INDEXTYPE, 
+    CREATE OPERATOR, 
+    CREATE PROCEDURE,
+    CREATE SEQUENCE,
+    CREATE SESSION,
+    CREATE TABLE,
+    CREATE TRIGGER,
+    CREATE TYPE,
+    CREATE VIEW TO OBDXPOC2_OPSS 
+/
+
+ALTER USER OBDXPOC2_OPSS QUOTA UNLIMITED ON OBDXPOC2_IAS_OPSS 
+/
+
+DECLARE
+  loc VARCHAR2(128);
+BEGIN
+  SELECT owner into loc from all_tables where table_name = 'SCHEMA_VERSION_REGISTRY$' and owner in ('SYSTEM', 'FMWREGISTRY');
+  EXECUTE IMMEDIATE 'UPDATE '||loc||'.SCHEMA_VERSION_REGISTRY$ SET status=''LOADED'' WHERE comp_id=''OPSS'' AND mrc_name=''OBDXPOC2''';
+END;
+
+/
+
+COMMIT
+/
+
+GRANT REGISTRYACCESS TO OBDXPOC2_OPSS
+/
+
+COMMIT
+/
+
+---------------------------------------------------------
+---------- OPSS(Oracle Platform Security Services) SECTION ENDS ----------
+---------------------------------------------------------
+
+
+EXIT;

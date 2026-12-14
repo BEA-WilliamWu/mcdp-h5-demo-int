@@ -1,6 +1,6 @@
 # BCO 261221 HTH 合并源码
 
-本目录以 BCO 基线 `14c70fd0ba276a2f0d8c6b899d04ce71fa29c8d5` 为起点，收录 336 个本次上线变更文件，共新增 240 个、修改 96 个。此次在上一交付 `094ca4e0` 上更新 Jenkins 后端、FRX MDB 和认证 EJB 的三个 Ant 文件，取自源码提交 `e2467bebea9506b30908a49fbc31a2324c8531b5`。其余五个仅有权限变动的 Ant 文件保留在源码分支。按相对路径覆盖对应基线可重建交付树 `437f4eb31c2e7d4f7226adf9722e8b16b0a84e74`。独立 batch job 由其项目交付。
+本目录以 BCO 基线 `14c70fd0ba276a2f0d8c6b899d04ce71fa29c8d5` 为起点，收录 334 个上线变更文件，共新增 240 个、修改 94 个。Ant 交付包括普通后端和 Jenkins 后端，取自源码提交 `77c58646122d5c695dfc44a97d8efc3011b65d0d`。普通后端补入 HTH 和其直接依赖 logger，Jenkins 沿用同步版的 logger 并补入 HTH。按相对路径覆盖对应基线可重建交付树 `9907130aedfe765fc7b0c7e4482a19a69edd839c`。独立 batch job 由其项目交付。
 
 从本目录运行 `shasum -a 256 -c SHA256SUMS`。Windows Git Bash 可用 `sha256sum -c SHA256SUMS`。校验使用 Git 提交中的原始字节。
 

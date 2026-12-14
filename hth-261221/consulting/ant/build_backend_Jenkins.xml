@@ -168,8 +168,8 @@
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.extxface.sms.dbAuthenticator.jar" prefix="APP-INF/lib" />
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.ets.jar" prefix="APP-INF/lib" />
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.marketingwidget.jar" prefix="APP-INF/lib" />
-            <zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.transactioninquiry.jar" prefix="APP-INF/lib" />
-            <zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.onlinesetting.jar" prefix="APP-INF/lib" />
+        	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.transactioninquiry.jar" prefix="APP-INF/lib" />
+        	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.onlinesetting.jar" prefix="APP-INF/lib" />
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.access.jar" prefix="APP-INF/lib" />
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.dashboard.jar" prefix="APP-INF/lib" />
         	<zipfileset dir="${jars.dir}" includes="com.ofss.digx.cz.bea.module.bulktransactionupload.jar" prefix="APP-INF/lib" />

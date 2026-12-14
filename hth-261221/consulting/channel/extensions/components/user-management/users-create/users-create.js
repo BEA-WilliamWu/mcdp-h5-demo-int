@@ -1803,9 +1803,9 @@ define([
                 return;
             }
 
-            // BCOH2H-787: auto-generate fallback — if HTH and no code generated yet,
+            // BCOH2H-787: auto-generate fallback - if HTH and no code generated yet,
             // call /generate, show the auto-gen reminder modal.
-            // User clicks Proceed → closeHthApiPasswordAutoGenReminder → proceedWithReviewCreate.
+            // User clicks Proceed -> closeHthApiPasswordAutoGenReminder -> proceedWithReviewCreate.
             if (self.userChannelType() === "HTH" && !self.hthApiPasswordCodeId()) {
                 const partyId = self.rootModelInstance().partyDetails.party.value(),
                  userName = (self.username() ? self.username().toUpperCase() : self.username()) + "@" + partyId;

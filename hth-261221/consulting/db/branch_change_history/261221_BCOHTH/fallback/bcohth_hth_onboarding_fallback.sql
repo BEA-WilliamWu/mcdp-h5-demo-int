@@ -1,12 +1,6 @@
--- HTH 261221 first-install fallback. Run in SQL*Plus / SQLcl as the same BCO owner.
--- Keep BCO, HTH, schedulers and configuration administration stopped for this release window.
--- ROWIDs belong to this installation only. Never run after reopening traffic or moving tables.
--- An unexpected object, business row or later change stops recovery for DBA review.
--- A successful run removes its journal; running again on a clean baseline has no effect.
-SET DEFINE OFF
-SET SERVEROUTPUT ON
-WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
-WHENEVER OSERROR EXIT FAILURE ROLLBACK
+-- HTH 261221 fallback. Run as the original BCO owner before reopening traffic.
+-- Reverses the main installation and any flags added by BCOHTH_ONBOARDING_UI_TOGGLES.sql.
+-- Existing business rows or later configuration changes stop recovery for DBA review.
 
 DECLARE
   aux SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST('HTH261221_FB_CFG', 'HTH261221_FB_CZCFG', 'HTH261221_FB_TASK');
@@ -28,6 +22,7 @@ DECLARE
       'DIGX_FW_CONFIG_ALL_O', 'DIGX_FW_CONFIG_ALL_B');
   phase VARCHAR2(30);
   cutoff NUMBER;
+  ui_cutoff NUMBER;
   n NUMBER;
   obj NUMBER;
   own VARCHAR2(128) := SYS_CONTEXT('USERENV','CURRENT_SCHEMA');
@@ -39,6 +34,12 @@ DECLARE
     SELECT MAX(OBJECT_ID) INTO found FROM ALL_OBJECTS
       WHERE OWNER=owner_name AND OBJECT_NAME=table_name AND OBJECT_TYPE='TABLE';
     RETURN found;
+  END;
+  -- Other shared tables and seeded HTH rows retain the main installation cutoff.
+  FUNCTION row_cutoff(target VARCHAR2) RETURN NUMBER IS
+  BEGIN
+    IF target='DIGX_CZ_FW_CONFIG_ALL_O' AND ui_cutoff IS NOT NULL THEN RETURN ui_cutoff; END IF;
+    RETURN cutoff;
   END;
   -- An object in the DDL/ownership-record interruption gap is intentionally left to the DBA.
   PROCEDURE check_owner(owner_name VARCHAR2, table_name VARCHAR2, kind VARCHAR2) IS
@@ -61,7 +62,7 @@ DECLARE
   BEGIN
     EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=:k AND j.ITEM=:i '
       || 'AND NOT EXISTS (SELECT 1 FROM '||table_expr||' t WHERE t.ROWID=CHARTOROWID(j.RID) '
-      || 'AND t.ORA_ROWSCN <= :scn)' INTO bad USING kind,item,cutoff;
+      || 'AND t.ORA_ROWSCN <= :scn)' INTO bad USING kind,item,row_cutoff(table_expr);
     IF bad>0 THEN stop_run('Saved row missing or later modified: '||table_expr); END IF;
   END;
   PROCEDURE check_business(t VARCHAR2) IS
@@ -83,7 +84,7 @@ DECLARE
   BEGIN
     EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' b WHERE NOT EXISTS (SELECT 1 FROM '
       ||target||' t WHERE t.ROWID=CHARTOROWID(b.RID) AND t.ORA_ROWSCN<=:scn)'
-      INTO bad USING cutoff;
+      INTO bad USING row_cutoff(target);
     IF bad>0 THEN stop_run('Cannot restore missing or later modified key in '||target); END IF;
     EXECUTE IMMEDIATE 'UPDATE '||target||' t SET ('||cols||')=(SELECT '||cols||' FROM '
       ||backup||' b WHERE b.RID=ROWIDTOCHAR(t.ROWID)) WHERE EXISTS (SELECT 1 FROM '
@@ -101,7 +102,6 @@ BEGIN
       'HTH_UAM_CLIENT_REGISTRY', 'HTH_MANAGEMENT', 'HTH_API_URI',
       'HTH_API_MASTER'));
     IF n>0 THEN stop_run('Missing HTH 261221 journal with objects still present.'); END IF;
-    DBMS_OUTPUT.PUT_LINE('No HTH 261221 release objects present.');
     RETURN;
   END IF;
   EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT';
@@ -116,6 +116,8 @@ BEGIN
   FOR i IN 1..hth.COUNT LOOP check_business(hth(i)); END LOOP;
   IF phase='HTH261221:APPLIED' THEN
     IF cutoff IS NULL THEN stop_run('Missing HTH installation commit SCN.'); END IF;
+    EXECUTE IMMEDIATE 'SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG WHERE REC_TYPE=''UI_FLAGS'' AND ITEM=''DIGX_CZ_FW_CONFIG_ALL_O'''
+      INTO ui_cutoff;
     FOR i IN 1..shared.COUNT LOOP
       EXECUTE IMMEDIATE 'LOCK TABLE '||shared(i)||' IN EXCLUSIVE MODE NOWAIT';
       EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j JOIN USER_OBJECTS o '
@@ -156,6 +158,5 @@ BEGIN
   END LOOP;
   check_owner(own,'HTH261221_FB_LOG','OWN_AUX');
   EXECUTE IMMEDIATE 'DROP TABLE HTH261221_FB_LOG';
-  DBMS_OUTPUT.PUT_LINE('HTH 261221 fallback completed.');
 END;
 /

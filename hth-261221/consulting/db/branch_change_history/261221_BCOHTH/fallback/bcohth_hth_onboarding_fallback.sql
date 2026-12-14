@@ -112,6 +112,8 @@ BEGIN
     stop_run('Unrecognized HTH 261221 release marker.');
   END IF;
   check_owner(own,'HTH261221_FB_LOG','OWN_AUX');
+  EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE=''UI_PENDING''' INTO n;
+  IF n<>0 THEN stop_run('Incomplete UI flag step was committed. Review the journal before fallback.'); END IF;
   FOR i IN 1..aux.COUNT LOOP check_owner(own,aux(i),'OWN_AUX'); END LOOP;
   FOR i IN 1..hth.COUNT LOOP check_business(hth(i)); END LOOP;
   IF phase='HTH261221:APPLIED' THEN

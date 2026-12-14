@@ -19,7 +19,14 @@ SELECT '01_create_tables.sql' AS RELEASE_STEP FROM DUAL;
 @@01_create_tables.sql
 
 SELECT '02_grant_access.sql' AS RELEASE_STEP FROM DUAL;
+-- Oracle GRANT requires an identifier. Scope SQL*Plus substitution to this step.
+COLUMN HTH_GRANTEE_SQL NEW_VALUE HTH_GRANTEE NOPRINT
+SELECT DBMS_ASSERT.ENQUOTE_NAME(UPPER(:HTH_RUNTIME_OWNER)) AS HTH_GRANTEE_SQL FROM DUAL;
+SET DEFINE ON
 @@02_grant_access.sql
+UNDEFINE HTH_GRANTEE
+SET DEFINE OFF
+COLUMN HTH_GRANTEE_SQL CLEAR
 
 SELECT '03_snapshot_config.sql' AS RELEASE_STEP FROM DUAL;
 @@03_snapshot_config.sql

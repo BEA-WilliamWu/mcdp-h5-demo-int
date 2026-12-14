@@ -56,7 +56,8 @@ while IFS= read -r id; do
   fi
 done < <(awk -F '\t' 'NR>1 {print $1}' "$out/commits.tsv")
 printf 'revision=%s\ncommit=%s\nstart=%s\nend=%s\ndate_field=committer date in Hong Kong (inclusive)\nauthor_aliases=%s\nmatched_commits=%s\n' "$ref" "$sha" "$start" "$end" "$people" "$count" > "$out/selection.txt"
-tar -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
+tar -czf - -C "$(dirname "$out")" "$(basename "$out")" > "$out.tar.gz.part"
+mv "$out.tar.gz.part" "$out.tar.gz"
 printf '\n命中 %s 个提交。可筛选清单：%s/commits.tsv\n导出包：%s.tar.gz\n' "$count" "$out" "$out"
 if [[ $count == 0 ]]; then printf '零命中：请对照 authors.txt 核对姓名、邮箱别名、日期和所选分支，再运行一次。\n'; fi
 )

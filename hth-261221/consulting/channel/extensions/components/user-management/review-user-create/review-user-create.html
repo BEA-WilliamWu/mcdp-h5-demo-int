@@ -151,6 +151,7 @@
 </page-section>
 
 <!-- ko if : propagatedData.userType === "corporateuser" ||	 $parent.userType === "corporateuser" -->
+<!-- ko if: $component.isUserChannelTypeEnabled() -->
 <obdx-row base-model="[[$baseModel]]" dashboard="[[$dashboard]]"
   label="[[$component.resourceBundle.fieldname.userChannelType]]"
   value="[[propagatedData.userChannelType]]">
@@ -174,6 +175,7 @@
     <span class="label" data-bind="text:$baseModel.format($component.resourceBundle.info.hthExpiryAfterApproval, {0: 24})"></span>
   </div>
 </div>
+<!-- /ko -->
 <!-- /ko -->
 <!-- ko if: propagatedData.userGroupDTOs.length === 0 -->
 <obdx-row base-model="[[$baseModel]]" dashboard="[[$dashboard]]" label="[[$component.resourceBundle.headers.userGroup]]"

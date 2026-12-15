@@ -46,6 +46,8 @@
 	<classpathentry combineaccessrules="false" kind="src" path="/com.ofss.digx.cz.bea.module.bulkpayment"/>
 	<classpathentry kind="src" path="/com.ofss.digx.cz.bea.module.marketingwidget"/>
 	<classpathentry combineaccessrules="false" kind="src" path="/com.ofss.digx.cz.bea.module.report"/>
+	<classpathentry combineaccessrules="false" kind="src" path="/com.ofss.digx.cz.bea.module.hosttohost"/>
+	<classpathentry combineaccessrules="false" kind="src" path="/com.ofss.digx.cz.bea.module.gaas"/>
 	<classpathentry kind="output" path="bin"/>
 	<classpathentry combineaccessrules="false" kind="src" path="/com.ofss.digx.cz.bea.module.hosttohost"/>
 </classpath>

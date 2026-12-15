@@ -91,7 +91,9 @@ define(["ojL10n!resources/nls/generic"], function(Generic) {
                     predesignatedTownContent: "The beneficiary address does not meet the latest SWIFT requirement. Please notify your System Administrator or Authorised Person to update the beneficiary to make future transactions.",
                     payeeDetailsTownContent: "The beneficiary address does not meet the latest SWIFT requirement. Please notify your System Administrator or Authorised Person to update the beneficiary to make future transactions.",
                     FavTownContent: "This favourites template is in an old format. Please remember to fill in all the beneficiary information to ensure your transaction is successful."
-                }
+                },
+                hkButton: "BEA Hong Kong",
+                cnButton: "BEA China (the Mainland)"
             },
             ar: true,
             fr: true,

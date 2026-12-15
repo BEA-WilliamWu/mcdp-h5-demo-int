@@ -33,6 +33,25 @@ define([
         self.userGroupValues = ko.observableArray();
         self.showUserGroup = ko.observable(false);
         self.selectedUserGroupValues = ko.observableArray();
+        self.isUserChannelTypeEnabled = ko.observable(false);
+
+        const isBM = rootParams.dashboard.appData && rootParams.dashboard.appData.segment === "ADMIN",
+            configKey = isBM ? "ENABLE_HTH_BM_ONBOARDING" : "ENABLE_HTH_CM_ONBOARDING";
+
+        UsersCreateModel.fetchCustomConfiguration(configKey).done(function (data) {
+            const configList = data && data.listCustomConfigDTO ? data.listCustomConfigDTO : [],
+                matchedConfig = ko.utils.arrayFirst(configList, function (config) {
+                    return config.propertyId === configKey;
+                });
+
+            if (matchedConfig && matchedConfig.propertyValue === "Y") {
+                self.isUserChannelTypeEnabled(true);
+            } else {
+                self.isUserChannelTypeEnabled(false);
+            }
+        }).fail(function () {
+            self.isUserChannelTypeEnabled(false);
+        });
 
         // BCOH2H-787: HTH API Password Code observables for review page
         self.hthApiPasswordCodeId = ko.observable(self.propagatedData.hthApiPasswordCodeId);

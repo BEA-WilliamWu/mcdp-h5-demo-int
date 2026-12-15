@@ -125,6 +125,7 @@
   <div>
 
     <!-- ko if: userFullData().userType.enterpriseRoleName ==="Corporate User"  || userFullData().userType ==="corporateuser" -->
+    <!-- ko if: $component.isUserChannelTypeEnabled() -->
     <obdx-row base-model="[[$baseModel]]" dashboard="[[$dashboard]]"
       label="[[$component.nls.fieldname.userChannelType]]"
       value="[[userExtensionData().userChannelType]]">
@@ -149,6 +150,7 @@
         <span class="label" data-bind="text:$baseModel.format($component.nls.info.hthExpiryAfterApproval, {0: 24})"></span>
       </div>
     </div>
+    <!-- /ko -->
     <!-- /ko -->
 
     <!-- ko if: selectedUserGroupValues().length === 0 -->

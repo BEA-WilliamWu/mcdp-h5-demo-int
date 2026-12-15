@@ -13,8 +13,8 @@
             "transactionDetails": [{
                 "name": "UserAccountAccess",
                 "img": "user-account-access.svg",
-                "module": "account-access-management",
-                "component": "user-access-management-base",
+                "module": "gaas-maintenance",
+                "component": "account-type-selection",
                 "targetComponent": "USER"
             }]
         },

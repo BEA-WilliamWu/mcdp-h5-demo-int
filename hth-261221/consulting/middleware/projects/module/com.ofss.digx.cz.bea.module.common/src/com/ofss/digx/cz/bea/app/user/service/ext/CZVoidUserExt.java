@@ -618,7 +618,28 @@ public class CZVoidUserExt extends VoidUserExt {
 				BeaSystemOut.println("CZVoidUserExt::read4Toggle is null!");
 			}
 		}
-
+//		String ENABLE_GAAS = com.ofss.digx.cz.bea.app.customconfig.util.CustomConfigUtil.readConfigValue("ENABLE_GAAS", "Y");
+		LocalConfigAllORepositoryAdapter localConfigAllORepositoryAdapter = LocalConfigAllORepositoryAdapter.getInstance();
+		ConfigAllODomain read = localConfigAllORepositoryAdapter.read(new ConfigAllODomainKey() {{
+			setPropertyId("ENABLE_GAAS");
+			setDeterminantValue("OBDX_BU");
+			setPreferenceName(CommonConstants.DAY_ONE_CONFIG);
+		}});
+		String ENABLE_GAAS = (null!=read&&null!=read.getPropertyValue())?read.getPropertyValue():"";
+		if ("N".equals(ENABLE_GAAS)){
+			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-accounts-maintenance");
+			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-access-management");
+			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-validation");
+			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-party-validate");
+			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-linkage-base");
+			userProfileResponse.getAuthorizedUIComponents().remove("account-summary-cn");
+			userProfileResponse.getAuthorizedUIComponents().remove("td-summary-cn");
+			userProfileResponse.getAuthorizedUIComponents().remove("account-transactions-cn");
+			userProfileResponse.getAuthorizedUIComponents().remove("td-corporate-details-cn");
+			userProfileResponse.getAuthorizedUIComponents().remove("account-details-cn");
+			userProfileResponse.getAuthorizedUIComponents().remove("duplicate-transaction-reminder");
+			userProfileResponse.getAuthorizedUIComponents().remove("batch-process-approvals-gaas");
+		}
 
 		removeHostToHostCertificateComponentIfDisabled(sessionContext, userProfileResponse);
 

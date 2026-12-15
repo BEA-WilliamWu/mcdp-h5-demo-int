@@ -116,6 +116,7 @@ import com.ofss.digx.cz.bea.app.dda.dto.statement.adhoc.AdhocStatementRequestDTO
 import com.ofss.digx.cz.bea.app.fps.dto.fpsservice.FPSAddressingServiceDTO;
 import com.ofss.digx.cz.bea.app.fps.dto.fpsservice.FPSAddressingServiceListDTO;
 import com.ofss.digx.cz.bea.app.fpsmerchant.dto.FpsMerchantAddressingDTO;
+import com.ofss.digx.cz.bea.app.gaas.dto.GaasConsentCreateRequestDTO;
 import com.ofss.digx.cz.bea.app.liquiditymanagement.dto.lmInstruction.CZLMCreateRequestDTO;
 import com.ofss.digx.cz.bea.app.merchant.assembler.MerchantAssembler;
 import com.ofss.digx.cz.bea.app.merchant.assembler.MerchantMappingAssembler;
@@ -580,8 +581,7 @@ public class CZTransactionExt extends VoidTransactionExt {
 			throw new com.ofss.digx.app.security.exceptions.tfa.TFARequiredException(
 					com.ofss.digx.framework.security.twofactor.TFAErrorConstant.AUTHENTICATION_REQUIRED);
 		}
-		ApprovalAction transactionAction = transactionActionDTO.getAction();
-		String macApplicable = (String) com.ofss.digx.infra.thread.ThreadAttribute.get(MAC_APPLICABLE);
+		ApprovalAction transactionAction = transactionActionDTO.getAction();String macApplicable = (String) com.ofss.digx.infra.thread.ThreadAttribute.get(MAC_APPLICABLE);
 		if (macApplicable != null && macApplicable.equalsIgnoreCase("true")
 				&& transactionAction.equals(ApprovalAction.APPROVE)) {
 
@@ -3484,6 +3484,39 @@ public class CZTransactionExt extends VoidTransactionExt {
 				}
 			}
 
+			if (transactionDTO.getTransactionName().equalsIgnoreCase("MT_N_CGNBB")) {
+				try {
+					TransactionKey key = new TransactionKey();
+					key.setId(transactionDTO.getTransactionId());
+					com.ofss.digx.framework.domain.transaction.Transaction transactionData = new com.ofss.digx.framework.domain.transaction.Transaction();
+					transactionData = transactionData.read(key);
+					BeaSystemOut.println("TXN read for GAASConsent " + transactionData != null);
+					if (transactionData.getTransactionSnapshot() != null) {
+						BeaSystemOut.println("classID for GAASConsent is--> " + transactionData.getTransactionSnapshot().getClass());
+					} else {
+						BeaSystemOut.println("classID for GAASConsent  is--> transactionData.getTransactionSnapshot() is null");
+
+					}
+
+					if (transactionData != null && transactionData.getTransactionSnapshot() != null) {
+						if (transactionData.getTransactionSnapshot() instanceof GaasConsentCreateRequestDTO) {
+							BeaSystemOut.println("Instance of GAASConsent");
+							GaasConsentCreateRequestDTO maintenanceDTO = (GaasConsentCreateRequestDTO) transactionData.getTransactionSnapshot();
+							if(maintenanceDTO != null &&  maintenanceDTO.getRequestList()!=null &&  maintenanceDTO.getRequestList().size()>0 
+									&& maintenanceDTO.getRequestList().get(0).getCdcMasterAccount() != null && maintenanceDTO.getRequestList().get(0).getCdcMasterAccountName() != null && maintenanceDTO.getRequestList().get(0).getMerchantName() != null) {
+								transactionDTO.setDictionaryArray(DArrayUtils.addStringsToDarray(
+										transactionDTO.getDictionaryArray(), new String[][] { { "merchantName", maintenanceDTO.getRequestList().get(0).getCdcMasterAccountName()} }));
+							}
+						}
+					}
+
+
+				} catch (java.lang.Exception e) {
+					BeaSystemOut.println("CZTransactionExt.postListTransactions() :: inside of MerchantUserMaintenanceDTO :: e");
+					e.printStackTrace();
+				}
+			}
+			
 			if (transactionDTO.getTransactionName().equalsIgnoreCase("MT_N_CFM")
 					|| transactionDTO.getTransactionName().equalsIgnoreCase("MT_N_DFM")
 					|| transactionDTO.getTransactionName().equalsIgnoreCase("MT_N_EFM")) {
@@ -4894,7 +4927,10 @@ public class CZTransactionExt extends VoidTransactionExt {
 			}
 
 
-		}
+
+
+
+        }
 
 		if (getOMBAuditFlag() && transactionActionResponse != null
 				&& transactionActionResponse.getTransactionAction() != null
@@ -5378,6 +5414,63 @@ public class CZTransactionExt extends VoidTransactionExt {
 
 			}
 
+			Boolean isAdminFlag = Boolean.TRUE.equals(com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin"));
+			if (!isAdminFlag && txnName != null && ("MT_N_CGNBB".equals(txnName) || "MT_N_CGNA".equals(txnName) || "MT_N_DGNA".equals(txnName) || "MT_N_UGNA".equals(txnName)) ) {
+
+				Locale locale = LocaleUtils.getUserLocale();
+				if (locale == null) {
+					locale = LocaleUtils.getDefaultLocale();
+				}
+
+				TransactionApprovalDetailsDTO approvalDetails = transactionResponse.getTransactionDTO()
+						.getApprovalDetails();
+				if (approvalDetails != null
+						&& approvalDetails.getStatus() == ApprovalStatus.REJECTED
+						&& !locale.toString().toLowerCase().contains("en")) {
+					String storedMessage = null;
+					ResourceBundle rb = ResourceBundle.getBundle(ErrorMessageResourceBundle.class.getCanonicalName(),
+							LocaleUtils.getDefaultLocale(), ResourseBundleControl.class.getClassLoader(),
+							ResourseBundleControl.getInstance());
+					storedMessage = rb.getString("DIGX_CZ_GAAS_REJ_001");
+					if (storedMessage != null && storedMessage.equalsIgnoreCase(approvalDetails.getRemarks())) {
+						rb = ResourceBundle.getBundle(ErrorMessageResourceBundle.class.getCanonicalName(), locale,
+								ResourseBundleControl.class.getClassLoader(), ResourseBundleControl.getInstance());
+
+						String localizedMessage = rb.getString("DIGX_CZ_GAAS_REJ_001");
+						transactionResponse.getTransactionDTO().getApprovalDetails().setRemarks(localizedMessage);
+						BeaSystemOut.println("CZTransactionExt postRead replacing stored  remarks [" + storedMessage
+								+ "] with [" + localizedMessage + "] for locale=" + locale);
+
+						if (transactionResponse.getTransactionDTO().getTransactionHistoryDTOs() != null
+								&& transactionResponse.getTransactionDTO().getTransactionHistoryDTOs().length > 1) {
+							int len = transactionResponse.getTransactionDTO().getTransactionHistoryDTOs().length;
+							for (int l = 0; l < len; l++) {
+								if (transactionResponse.getTransactionDTO().getTransactionHistoryDTOs()[l]
+										.getApprovalDetails() != null
+										&& transactionResponse.getTransactionDTO().getTransactionHistoryDTOs()[l]
+										.getApprovalDetails().getStatus() == ApprovalStatus.EXPIRED) {
+									if (storedMessage != null && storedMessage.equalsIgnoreCase(
+											transactionResponse.getTransactionDTO().getTransactionHistoryDTOs()[l]
+													.getApprovalDetails().getRemarks())) {
+										rb = ResourceBundle.getBundle(ErrorMessageResourceBundle.class.getCanonicalName(),
+												locale, ResourseBundleControl.class.getClassLoader(),
+												ResourseBundleControl.getInstance());
+									}
+
+									transactionResponse.getTransactionDTO().getTransactionHistoryDTOs()[l]
+											.getApprovalDetails().setRemarks(localizedMessage);
+									BeaSystemOut.println("CZTransactionExt postRead replacing stored  remarks ["
+											+ storedMessage + "] with [" + localizedMessage + "] for locale=" + locale
+											+ " for history DTO");
+								}
+							}
+						} else {
+							BeaSystemOut.println("Not Searching any record as txnName=" + txnName);
+						}
+					}
+
+				}
+			}
 
 			String[] lmTasks = { "LMI", "LMI_F_CLM", "LMI_F_ACLM", "LMI_F_CCLM", "LMI_F_LCLM", "LMI_F_TCLM","LMI_F_OCLM",
 					"LMI_F_ULM", "LMI_F_AULM", "LMI_F_CULM", "LMI_F_LULM", "LMI_F_TULM","LMI_F_OULM" };

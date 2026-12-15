@@ -134,7 +134,8 @@ public class CZAsyncAuditHandler implements IAuditHandler {
 					"PC_F_AED_TERMINATE", "PC_F_GCRNIFT_SI", "PC_F_GCRNBCT_SI", "PC_F_GCRNDFT_SI",
 					"PC_F_GCRNDFT_FPS_SI", "PC_F_GCRNINFT_SI", "PC_F_GCRNIFT", "PC_F_GCRNBCT", "PC_F_GCRNDFT",
 					"PC_F_GCRNINFT", "UAT_N_CA", "UAT_N_DA", "UAT_N_UA", "UAT_N_HUA_NEW", "UAT_N_HUA_EDT", "UAT_N_HUA_DEL", "UM_N_ULS_UL", "UM_N_USD", "MT_N_CUS",
-					"MT_N_UUS", "FL_C_MIHO", "EB_F_BP", "EB_F_BP_SI", "BPFU_BP_FT"  };
+					"MT_N_UUS", "MT_N_CGNBB", "MT_N_CGNA", "MT_N_DGNA", "MT_N_UGNA", "FL_C_MIHO", "EB_F_BP",
+					"EB_F_BP_SI", "BPFU_BP_FT" };
 
 					highRiskTxnList = Arrays.asList(highRiskTransactions);
 
@@ -682,6 +683,10 @@ public class CZAsyncAuditHandler implements IAuditHandler {
 						}
 					}
 				}
+
+			if(auditDTO!=null && auditDTO.getTaskCode()!=null && (auditDTO.getTaskCode().equalsIgnoreCase("MT_N_RGNBD") || auditDTO.getTaskCode().equalsIgnoreCase("MT_N_RGNB")|| auditDTO.getTaskCode().equalsIgnoreCase("MT_N_THGNB"))){
+				auditDTO.setAction(Action.ENQUIRED);
+			}
 
 
 				if (!ANONYMOUS_USER.equals(auditDTO.getUserId()) || !auditDTO.getTaskCode().equalsIgnoreCase("PC_CM_ME")

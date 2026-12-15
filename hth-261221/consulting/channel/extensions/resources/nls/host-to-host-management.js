@@ -78,6 +78,6 @@ define({
     el: true,
     es: true,
     pt: true,
-    "zh-CN": true,
-    "zh-Hant": true
+    "zh-CN": false,
+    "zh-Hant": false
 });

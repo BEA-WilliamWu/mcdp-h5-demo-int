@@ -27,6 +27,7 @@ import com.ofss.digx.common.constants.CommonAdapterConstants;
 import com.ofss.digx.common.constants.CommonAdapterFactoryConstants;
 import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.IHostUserDetailsInvocationAdapter;
 import com.ofss.digx.cz.bea.app.customconfig.adapter.ICustomConfigAdapter;
+import com.ofss.digx.cz.bea.app.gaas.dto.access.GaasAccessListDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.LoginUserDetailsDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.LoginUserDetailsResponseDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.SignerUserDetailsDTO;
@@ -39,7 +40,9 @@ import com.ofss.digx.cz.bea.domain.sms.entity.user.RevokedUserKey;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionDataKey;
 import com.ofss.digx.cz.bea.extxface.fmo.adapter.IFMOHelperCallAdapter;
+import com.ofss.digx.cz.bea.extxface.gaas.adapter.IGaasAccessAdapter;
 import com.ofss.digx.extxface.extxface.ExtxfaceAdapterFactory;
+import com.ofss.digx.framework.determinant.DeterminantResolver;
 import com.ofss.digx.infra.exceptions.Exception;
 import com.ofss.fc.app.context.SessionContext;
 import com.ofss.fc.datatype.Date;
@@ -342,9 +345,36 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 				{
 					UserDTOListFiltered.add(UserDTO);
 				}
-	}
+			}
 
 			userListResponseDTO.setUserDTOList(UserDTOListFiltered);
+
+		}
+
+		try{
+			System.out.println("###GAAS_ACCESS###:::::::  test" );
+			Boolean flag = false;
+			if(ThreadAttribute.get("GAAS_ACCESS_FLAG")!=null){
+				flag = ((Boolean)ThreadAttribute.get("GAAS_ACCESS_FLAG")).booleanValue();
+			}
+			System.out.println("postList::::GAAS_ACCESS_FLAG:::"+flag);
+			if(userDTO!=null && flag){
+				for(UserDTO dto: userListResponseDTO.getUserDTOList()){
+					IGaasAccessAdapter adapter = ExtxfaceAdapterFactory.getInstance().getAdapter(
+							IGaasAccessAdapter.class, "listGaasAccessByUser",
+							DeterminantResolver.getInstance()
+									.getDeterminantTypeForObject(GaasAccessListDTO.class.getName()));
+
+					List<GaasAccessListDTO> itemList = adapter.listGaasAccessByUser(dto.getUsername());
+					if(itemList!=null && !itemList.isEmpty()){
+						dto.setAccountAccessSetupDone(true);
+					} else {
+						dto.setAccountAccessSetupDone(false);
+					}
+				}
+			}
+		}catch (Exception e) {
+
 		}
 		if (Boolean.TRUE.equals(userDTO.isAccessSetupCheckRequired())
 				&& userListResponseDTO.getUserDTOList() != null) {
@@ -403,6 +433,7 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 
 		return normalizedUserId.trim().toUpperCase(Locale.ENGLISH);
 	}
+
     //BCOCDC-6227 start
     public void postLockUser(SessionContext sessionContext, UserDTO userDTO, TransactionStatus transactionStatus) throws Exception {
         BeaSystemOut.println("=========================== In Service Executor CZUserExt postLockUser ===========================");

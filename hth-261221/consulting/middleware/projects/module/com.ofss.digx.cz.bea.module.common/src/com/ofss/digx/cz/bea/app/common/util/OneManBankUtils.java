@@ -73,9 +73,10 @@ public class OneManBankUtils {
 			String[] adminHighArray = { "AH_MN", "FL_C_MIHO", "PC_N_UDOP_VT", "PC_N_CITNP", "PC_N_CIP","PC_N_IDP", "PC_N_UITNP",
 					"PC_N_DOP_VT", "PC_N_UIP", "PC_N_CBP", "PC_N_UBP", "TPS_MT", "EA_MN", "EADESTMTC", "OAC_REVOKE",
 					"OAC_GRANT", "OAC_REFRESH", "EADESTMTU", "OAC_RETRIEVE", "EADESTMTUR", "OPN_MT", "EADESTMTL",
-					"MT_M_COP", "MT_M_UOP", "MT_M_ROP", "AH_MT", "LAT", "UAT", "UM_MT", "UAT_N_VA", "UM_N_ULS_UL",
+					"MT_M_COP", "MT_M_UOP", "MT_M_ROP", "AH_MT", "LAT", "UAT", "UM_MT", "GAAS_MT", "UAT_N_VA", "UM_N_ULS_UL",
 					"UM_N_ULS", "UM_N_USD", "UAT_N_UA", "UAT_N_HUA_NEW", "UAT_N_HUA_EDT", "UAT_N_HUA_DEL", "UAT_N_DA", "LAT_N_UA", "LAT_N_CA", "UAT_N_CA", "LAT_N_DA",
-					"MT_N_RUS", "MT_N_UUS", "MT_N_CUS", "FU_N_UM", "FU_N_CUM", "FU_N_UUM", "FU_N_DUM", "MT_N_UUS_SPR", "PP_N_HTH_CERT_UPL" };
+					"MT_N_RUS", "MT_N_UUS", "MT_N_CUS", "FU_N_UM", "FU_N_CUM", "FU_N_UUM", "FU_N_DUM", "MT_N_UUS_SPR", "PP_N_HTH_CERT_UPL","MT_N_CGNA","MT_N_UGNA","MT_N_DGNA","MT_N_CGNBB" };
+
 
 			// check again
 			String[] adminLowArray = { "AL_MN", "PC_N_DDP_VT", "FL_C_MDHO", "PC_N_DIP", "PC_N_DITNP", "PC_N_DBP", "FPS",

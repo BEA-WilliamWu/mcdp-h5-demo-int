@@ -484,6 +484,25 @@ userName: userName }),
 
       baseService.add(options, params);
     };
+    let fetchCustomConfigurationDeferred;
+    const fetchCustomConfiguration = function (summaryText, deferred) {
+      const params = {
+        summaryText: summaryText
+      },
+        options = {
+          url: "customconfigurations/listwithsearchtext?summaryText={summaryText}",
+          version: "cz/v1",
+          showMessage: false,
+          success: function (data) {
+            deferred.resolve(data);
+          },
+          error: function (data) {
+            deferred.reject(data);
+          }
+        };
+
+      baseService.fetch(options, params);
+    };
 
     return {
       updateUser: function (payload, id) {
@@ -645,6 +664,12 @@ userName: userName }),
         revealHthApiPasswordCode(codeId, revealHthApiPasswordCodeDeferred);
 
         return revealHthApiPasswordCodeDeferred;
+      },
+      fetchCustomConfiguration: function (summaryText) {
+        fetchCustomConfigurationDeferred = $.Deferred();
+        fetchCustomConfiguration(summaryText, fetchCustomConfigurationDeferred);
+
+        return fetchCustomConfigurationDeferred;
       }
     };
   };

@@ -112,6 +112,9 @@ com.ofss.digx.cz.bea.appx.payment.service.bulkpayment.BulkPaymentFileUpload
 com.ofss.digx.cz.bea.appx.payment.service.bulkpayment.BulkPaymentTran
 com.ofss.digx.cz.bea.appx.bulkpayment.BulkPaymentIncomingFundNotification
 com.ofss.digx.cz.bea.appx.onlinesetting.service.onlinesetting.OnlineServiceSetting
+com.ofss.digx.cz.bea.appx.crossborder.service.CrossBorderAccountsMaintenance
+com.ofss.digx.cz.bea.appx.gaas.service.GaasAccess
+com.ofss.digx.cz.bea.appx.gaas.service.GaasService
 com.ofss.digx.cz.bea.appx.hosttohost.service.HostToHostManagement
 com.ofss.digx.cz.bea.appx.hosttohost.service.HostToHostCertificateManagement
 com.ofss.digx.cz.bea.appx.hosttohost.service.HostToHostUserAccess

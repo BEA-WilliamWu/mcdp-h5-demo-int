@@ -40,6 +40,6 @@ Run HTH first, then BCO. Exclude all subfolders. Use only the matching environme
 
 The 15 December partial installation needs its original recovery procedure before a fresh run. The new fallback handles only the matching V3 BCO journal.
 
-The Java queries and ORM mappings in this overlay still contain explicit `HTH_BEA` references. BCO private synonyms redirect only unqualified names. For UATC, verify that the deployed EAR uses the unqualified mappings before testing login, user lists, approvals and Inquiry.
+Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
 Archive SHA-256 is `9c5fe0077d491d228a71ac185a9fcde4d991025bf2c3c54f3044e4ca26e65308`.

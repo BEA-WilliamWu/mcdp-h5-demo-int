@@ -1,6 +1,10 @@
--- Begin the shared configuration transaction after all DDL and grants.
+-- Begin the BCO transaction after creating the local recovery tables.
 -- Hold these locks until 10_finalize.sql commits. Keep table identities and ROWIDs stable.
 LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
+
+SELECT CASE WHEN (SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO')=1
+       AND (SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE' AND ITEM='HTH261221:DDL')=1
+       THEN 1 ELSE 1/0 END AS CHECK_OK FROM DUAL;
 
 LOCK TABLE
     DIGX_EP_EVT_REC_B, DIGX_EP_MSG_SRC_B, DIGX_EP_ACT_EVT_ACN_B,

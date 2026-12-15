@@ -8,8 +8,9 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
+| Owner-specific SQL, rollback scripts and updated regression test paths | `3067e629` |
 
-The production release changes 351 paths against the baseline, with 243 additions and 108 updates. The package also includes two regression test files under `consulting/tests/hth1955/` and two DSP JARs under `consulting/middleware/lib/thirdparty/`. All four match the local baseline. The UATC directory adds 14 SQL files and one DBA runbook from source revision `50afb469`. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 370 files under `consulting/`.
+This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 367 files under `consulting/`.
 
 The H2H changes include the HTH transaction helper, approval and activity lists, dashboard counts, user review pages and localized quick links. Existing Inquiry remains in the baseline. HTH batch jobs ship separately.
 
@@ -23,11 +24,14 @@ The selected QTES2 user flows retain the known differences from the older toggle
 
 ## Database
 
-Choose one environment. Start SQL*Plus in the selected directory and use its own installer, UI step and fallback. Keep writes stopped until acceptance or recovery is complete.
+Open the [DBA runbook](consulting/db/branch_change_history/261221_BCOHTH/DBA-Runbook.md). Use two dedicated owner sessions in the selected PDB. Verify the BCO prechecks, install the HTH tables, apply the shared BCO configuration, then run the BCO UI flags. Keep writes stopped until acceptance or recovery is complete.
 
-| Environment | HTH table owner | Directory and instructions |
+| Login | Directory | Scope |
 | --- | --- | --- |
-| Production | `HTH_BEA` | [261221_BCOHTH](consulting/db/branch_change_history/261221_BCOHTH/DBA-Runbook.md) |
-| UATC | `BEA_HTHUAT` | [261221_BCOHTH/uatc](consulting/db/branch_change_history/261221_BCOHTH/uatc/DBA-Runbook.md) |
+| BCO configuration owner in either environment | [BCO](consulting/db/branch_change_history/261221_BCOHTH/BCO/) | Configuration, messages, notifications, flags and BCO recovery |
+| PROD `HTH_BEA` | [HTH_BEA/prod](consulting/db/branch_change_history/261221_BCOHTH/HTH_BEA/prod/) | Tables, grants, API catalogue and HTH recovery |
+| UATC `BEA_HTHUAT` | [HTH_BEA/uatc](consulting/db/branch_change_history/261221_BCOHTH/HTH_BEA/uatc/) | Tables, grants, API catalogue and HTH recovery |
 
-The UATC scripts change the database owner only. The Java queries and ORM mappings in this source still reference `HTH_BEA`. Verify that the UATC deployment resolves these references to the UATC objects before opening the application for testing. A profile query against an absent owner failed with `ORA-00942` in an isolated Oracle test.
+In an existing checkout, remove the superseded combined SQL files at the release root and the previous top-level `uatc/` copy when applying this layout. If a database already started the combined installer, use its matching fallback from MCDP commit `2ff3d5a`. For a new split installation, run the HTH recovery check before BCO recovery and perform the HTH cleanup last.
+
+Java queries and ORM mappings in this release still reference `HTH_BEA`. Before UATC testing, verify that the deployed application resolves these references to the objects in `BEA_HTHUAT`. A profile query against an absent owner raised `ORA-00942` in an isolated Oracle test.

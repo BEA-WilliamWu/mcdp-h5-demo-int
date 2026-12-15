@@ -1,4 +1,4 @@
--- Run after the main install in the same stopped release window.
+-- Run as the BCO owner after the BCO installer in the same stopped release window.
 -- Keep AUTOCOMMIT OFF and roll back the entire UI step on the first error.
 -- Existing flags keep their values. Missing flags are inserted as N.
 SELECT 'CHECK_UI_RELEASE_AND_TABLE' AS RELEASE_CHECK FROM DUAL;
@@ -7,6 +7,7 @@ LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
 LOCK TABLE DIGX_CZ_FW_CONFIG_ALL_O IN EXCLUSIVE MODE NOWAIT;
 
 SELECT CASE WHEN SYS_CONTEXT('USERENV','CURRENT_SCHEMA')=SYS_CONTEXT('USERENV','SESSION_USER')
+       AND (SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO')=1
        AND (SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE')=1
        AND EXISTS (
          SELECT 1 FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE' AND ITEM='HTH261221:APPLIED'

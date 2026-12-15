@@ -112,7 +112,7 @@ public class LocalHthCertificateRequestRepositoryAdapter
       }
 
       Query query = session.createSQLQuery(
-          "SELECT R.ID FROM HTH_BEA.HTH_CERTIFICATE_REQUEST R "
+          "SELECT R.ID FROM HTH_CERTIFICATE_REQUEST R "
               + "JOIN DIGX_AP_TRANSACTION T ON T.TXN_ID = R.TRANSACTION_ID "
               + "WHERE R.OBJECT_STATUS = ? "
               + "AND R.PARTY_ID = ? "

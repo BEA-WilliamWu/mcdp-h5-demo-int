@@ -2,7 +2,7 @@
 <!-- Effective API grants belonging to an HTH user account grant. -->
 <entity-mappings xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" version="2.5">
   <entity class="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthUserAccessAccountApi" name="HthUserAccessAccountApi">
-    <table name="HTH_USER_ACCESS_ACCOUNT_API" schema="HTH_BEA"/>
+    <table name="HTH_USER_ACCESS_ACCOUNT_API"/>
     <attributes>
       <embedded-id attribute-type="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthUserAccessAccountApiKey" name="key">
         <attribute-override name="id"><column name="ID"/></attribute-override>

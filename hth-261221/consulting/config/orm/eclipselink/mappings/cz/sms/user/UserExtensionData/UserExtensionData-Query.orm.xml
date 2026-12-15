@@ -88,7 +88,7 @@
 			from digx_um_userprofile a
 			join users b on a.u_name=b.u_name
 			join digx_cz_um_extensiondata c on a.u_name=c.user_id
-			left join HTH_BEA.HTH_USER_PROFILE h on h.party_id=c.cdc_no and h.close_id=c.user_id
+			left join HTH_USER_PROFILE h on h.party_id=c.cdc_no and h.close_id=c.user_id
 			where c.cdc_no like #partyId and a.firstname like #firstName and a.email like #emailID and a.mobileno like #mobileNo and c.user_id like #userName ESCAPE '\'
 		</query>
 	</named-native-query>

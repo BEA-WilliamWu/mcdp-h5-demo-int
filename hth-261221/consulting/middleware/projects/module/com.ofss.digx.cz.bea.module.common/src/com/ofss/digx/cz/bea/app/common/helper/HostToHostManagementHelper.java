@@ -14,7 +14,7 @@ public class HostToHostManagementHelper {
 
 	private static final String HTH_STATUS_ENABLE = "ENABLE";
 	private static final String OBJECT_STATUS_ACTIVE = "A";
-	private static final String HTH_ENABLED_QUERY = "SELECT ID FROM HTH_BEA.HTH_MANAGEMENT "
+	private static final String HTH_ENABLED_QUERY = "SELECT ID FROM HTH_MANAGEMENT "
 			+ "WHERE PARTY_ID = ? AND HTH_STATUS = ? AND OBJECT_STATUS = ?";
 
 	public static boolean isHostToHostEnabled(String partyId) throws java.lang.Exception {

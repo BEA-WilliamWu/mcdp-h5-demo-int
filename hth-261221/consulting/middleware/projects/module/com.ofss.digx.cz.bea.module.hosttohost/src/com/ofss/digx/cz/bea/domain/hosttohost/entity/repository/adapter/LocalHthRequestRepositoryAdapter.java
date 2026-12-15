@@ -128,7 +128,7 @@ public class LocalHthRequestRepositoryAdapter extends AbstractLocalRepositoryAda
 			}
 
 			Query query = session.createSQLQuery(
-					"SELECT R.ID FROM HTH_BEA.HTH_MANAGEMENT_REQUEST R "
+					"SELECT R.ID FROM HTH_MANAGEMENT_REQUEST R "
 							+ "JOIN DIGX_AP_TRANSACTION T ON T.TXN_ID = R.TRANSACTION_ID "
 							+ "WHERE R.OBJECT_STATUS = ? "
 							+ "AND R.UAM_CLIENT_ID = ? "

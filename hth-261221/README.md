@@ -9,7 +9,7 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
 
-The release changes 351 paths against the baseline, with 243 additions and 108 updates. The two existing files under `consulting/tests/hth1955/` match the baseline and remain here for regression testing. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 353 files under `consulting/`.
+The release changes 351 paths against the baseline, with 243 additions and 108 updates. The package also includes two regression test files under `consulting/tests/hth1955/` and two DSP JARs under `consulting/middleware/lib/thirdparty/`. All four match the local baseline. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 355 files under `consulting/`.
 
 The H2H changes include the HTH transaction helper, approval and activity lists, dashboard counts, user review pages and localized quick links. Existing Inquiry remains in the baseline. HTH batch jobs ship separately.
 

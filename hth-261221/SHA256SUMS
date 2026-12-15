@@ -181,6 +181,8 @@ f78fc25ff8f19539764e06f56e793c41cbb2bdb9c5d302eb66e0f9ce5d202b14  consulting/db/
 5b0e410a204d84bdd0a2bdf6e06f7cb2141cb82dbe656f67c4ced459e9e05bc7  consulting/db/branch_change_history/261221_BCOHTH/DBA-Runbook.md
 69585f6a16d3fca72ee6ef3e688ce8a91c5b2d5c7c86abecb6499c8dbf7d8ccc  consulting/db/branch_change_history/261221_BCOHTH/bcohth_hth_onboarding.sql
 7f5783b1afae912a2b6c29194c0b6e34032a78fe2a854371f19e47de46c1c512  consulting/db/branch_change_history/261221_BCOHTH/fallback/bcohth_hth_onboarding_fallback.sql
+5ad1b30ac0e5b13259c81e79c75d0143875cf30337d15af0ebf9cbcc3ee8de29  consulting/middleware/lib/thirdparty/dsp-ms-support-api-0.1.0.jar
+7e6962f2d27d1cbe3a63608adc27af203ff685cb4219a21e5d4c6c4931806612  consulting/middleware/lib/thirdparty/dsp-ms-support-client-0.1.0.jar
 6fb1486153e8c36acbe4e480dde1e42908eb8a7e5317c2e56bb4598c0d2f978e  consulting/middleware/projects/common/com.ofss.digx.cz.bea.app.xface/src/com/ofss/digx/cz/bea/app/hosttohost/adapter/IHthUserProfileAdapter.java
 8603e007c21d8f201dfccddeb9e42a99463dc21f06cf265f27014142e847102f  consulting/middleware/projects/common/com.ofss.digx.cz.bea.app.xface/src/com/ofss/digx/cz/bea/app/hosttohost/dto/EligibleAccountDTO.java
 cdf819d1932fd24fa1ed06e3926f94a89544ba5a4f731ca395d91abe9352fc6e  consulting/middleware/projects/common/com.ofss.digx.cz.bea.app.xface/src/com/ofss/digx/cz/bea/app/hosttohost/dto/HostToHostApiAuthorizationDTO.java

@@ -1,0 +1,44 @@
+<div class="oj-flex-item oj-sm-12 oj-md-15 oj-lg-15 windowleft">
+
+  <!-- ko if: userListLoaded  -->
+  <page-section heading="[[nls.header.userList]]">
+    <div>
+      <oj-table :aria-label="[[$component.nls.header.details]]" columns="[[columns]]" columns-default="[[{sortable:'enabled'}]]" row-renderer="[[$oj.KnockoutTemplateUtils.getRenderer('userlist_template', true)]]" data="[[userListDetailsDataSource]]">
+      </oj-table>
+      <script type="text/html" id="userlist_template">
+        <tr class="record">
+          <td>
+            <div class="user-initials" data-bind="text:$component.placeInitials(firstName,lastName)"></div>
+          </td>
+          <td><a href="#" data-bind="text:username.split('@')[0],click:$component.showUserAccountAccess.bind($data)"></a>
+          </td>
+          <td>
+            <span data-bind="text:$baseModel.format($component.nls.generic.common.name,{firstName:firstName,lastName:lastName})"></span>
+          </td>
+
+          <!-- ko if:!accountAccessSetupDone -->
+          <td>
+            <span class="icons icon-maintenance"></span>
+
+            <!-- <img class="profile" data-bind="loadImage:'admin/common/maintenance.svg' " /> -->
+          </td>
+          <!-- /ko -->
+
+          <!-- ko if:accountAccessSetupDone -->
+          <td>
+            <div id="success-icon">
+              <span class="icons icon-success"></span></div>
+
+            <!-- <img class="profile" data-bind="loadImage:'admin/common/confirmation.png' " /> -->
+          </td> <!-- /ko -->
+
+          <!-- ko if: $component.isUserChannelTypeEnabled -->
+          <td>
+            <span data-bind="text:userChannelType"></span>
+          </td>
+          <!-- /ko -->
+        </tr>
+      </script>
+    </div>
+  </page-section> <!-- /ko -->
+</div>

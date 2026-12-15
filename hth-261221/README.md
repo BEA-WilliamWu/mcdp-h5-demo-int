@@ -8,9 +8,9 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
-| Owner-specific SQL, rollback scripts and updated regression test paths | `3067e629` |
+| Numbered SQL templates, recovery scripts and optional policy grants | `11f44001` |
 
-This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 367 files under `consulting/`.
+This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 370 files under `consulting/`.
 
 The H2H changes include the HTH transaction helper, approval and activity lists, dashboard counts, user review pages and localized quick links. Existing Inquiry remains in the baseline. HTH batch jobs ship separately.
 
@@ -24,14 +24,22 @@ The selected QTES2 user flows retain the known differences from the older toggle
 
 ## Database
 
-Open the [DBA runbook](consulting/db/branch_change_history/261221_BCOHTH/DBA-Runbook.md). Use two dedicated owner sessions in the selected PDB. Verify the BCO prechecks, install the HTH tables, apply the shared BCO configuration, then run the BCO UI flags. Keep writes stopped until acceptance or recovery is complete.
+Read the [DBA runbook](DBA-Runbook.md) before preparing a batch. Replace the entire previous `261221_BCOHTH/` directory in the release copy. Mixing the old and new SQL files can execute two installers. Retain the original scripts and journals for any prior installation.
 
-| Login | Directory | Scope |
+| Login | Blank templates | Direct SQL files |
 | --- | --- | --- |
-| BCO configuration owner in either environment | [BCO](consulting/db/branch_change_history/261221_BCOHTH/BCO/) | Configuration, messages, notifications, flags and BCO recovery |
-| PROD `HTH_BEA` | [HTH_BEA/prod](consulting/db/branch_change_history/261221_BCOHTH/HTH_BEA/prod/) | Tables, grants, API catalogue and HTH recovery |
-| UATC `BEA_HTHUAT` | [HTH_BEA/uatc](consulting/db/branch_change_history/261221_BCOHTH/HTH_BEA/uatc/) | Tables, grants, API catalogue and HTH recovery |
+| BCO owner | [BCO](consulting/db/branch_change_history/261221_BCOHTH/BCO/) | 01 through 07 |
+| Production HTH owner | [HTH/prod](consulting/db/branch_change_history/261221_BCOHTH/HTH/prod/) | 01 and 02 |
+| UATC HTH owner | [HTH/uatc](consulting/db/branch_change_history/261221_BCOHTH/HTH/uatc/) | 01 and 02 |
 
-In an existing checkout, remove the superseded combined SQL files at the release root and the previous top-level `uatc/` copy when applying this layout. If a database already started the combined installer, use its matching fallback from MCDP commit `2ff3d5a`. For a new split installation, run the HTH recovery check before BCO recovery and perform the HTH cleanup last.
+Run HTH first, then BCO. Exclude all subfolders. Use only the matching environment for the optional private synonyms under BCO. Table grants are a separate DBA request.
 
-Java queries and ORM mappings in this release still reference `HTH_BEA`. Before UATC testing, verify that the deployed application resolves these references to the objects in `BEA_HTHUAT`. A profile query against an absent owner raised `ORA-00942` in an isolated Oracle test.
+### UATC BCO regression test
+
+[Download the encrypted UATC package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z). Release Engineering extracts it with 7-Zip using the separately supplied password. Follow the enclosed English execution instructions. The direct SQL files require no parameter entry. Use neither this package nor its temporary DSP values for production.
+
+The 15 December partial installation needs its original recovery procedure before a fresh run. The new fallback handles only the matching V3 BCO journal.
+
+The Java queries and ORM mappings in this overlay still contain explicit `HTH_BEA` references. BCO private synonyms redirect only unqualified names. For UATC, verify that the deployed EAR uses the unqualified mappings before testing login, user lists, approvals and Inquiry.
+
+Archive SHA-256 is `9c5fe0077d491d228a71ac185a9fcde4d991025bf2c3c54f3044e4ca26e65308`.

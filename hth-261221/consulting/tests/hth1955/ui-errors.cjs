@@ -9,7 +9,7 @@ const channel = 'consulting/channel/';
 const source = read(channel + 'extensions/components/host-to-host/api-password/api-password.js');
 const start = source.indexOf('        self.showSubmissionError = function');
 const end = source.indexOf('        self.submit = function', start);
-const sql = read('consulting/db/branch_change_history/261221_BCOHTH/BCO/08_error_messages.sql').replace(/\r\n/g, '\n');
+const sql = read('consulting/db/branch_change_history/261221_BCOHTH/BCO/06_error_messages.sql').replace(/\r?\n[ \t]+/g, ' ');
 let cases = 0;
 for (const [file, locale] of [['hth-api-password.js', 'en'], ['zh-CN/hth-api-password.js', 'zh-hans-cn'], ['zh-Hant/hth-api-password.js', 'zh-hant']]) {
     let nls;
@@ -24,7 +24,7 @@ for (const [file, locale] of [['hth-api-password.js', 'en'], ['zh-CN/hth-api-pas
         const code = 'DIGX_CZ_HTH_API_PASSWORD_' + String(i).padStart(3, '0');
         const expected = nls.submissionErrors[code];
         assert(expected);
-        assert(sql.includes("('" + code + "', '" + expected + "',\n     '" + locale + "'"));
+        assert(sql.includes("('" + code + "', '" + expected + "', '" + locale + "'"));
         for (const body of [{result: 'SUCCESSFUL', message: {code, type: 'ERROR'}}, {status: {message: {code, type: 'ERROR'}}}]) {
             failure = false;
             self.showSubmissionError({responseJSON: body});

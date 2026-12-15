@@ -18,11 +18,14 @@ methods='\n'.join(method(service,n) for n in ['string','validateAndReserveCode',
 queries='\n'.join(method(adapter,n) for n in ['findUsableCipher','findLatestExpiredCipher','recordFailedAttempt','reserve','consume','failReservation','findRequest'])
 state_source=(BASE/'domain/hosttohost/entity/repository/adapter/HthApiPasswordStateRepository.java').read_text()
 state_source=state_source[state_source.index('public final class'):].replace('public final class','final class',1)
-sql=(ROOT/'consulting/db/branch_change_history/261221_BCOHTH/HTH_BEA/prod/01_create_tables.sql').read_text()
-schema=re.search(r'CREATE TABLE HTH_BEA.HTH_API_PASSWORD_CODE \(.*?\);',sql,re.S)[0]
-schema=re.sub(r'VARCHAR2\((\d+) BYTE\)',r'VARCHAR(\1)',schema)
-profile_schema=re.search(r'CREATE TABLE HTH_BEA.HTH_USER_PROFILE \(.*?\);',sql,re.S)[0]
-profile_schema=re.sub(r'VARCHAR2\((\d+) BYTE\)',r'VARCHAR(\1)',profile_schema)
+sql=(ROOT/'consulting/db/branch_change_history/261221_BCOHTH/HTH/prod/01_create_tables.sql').read_text()
+def table_ddl(name):
+    pattern = r"EXECUTE IMMEDIATE q'!(CREATE TABLE HTH_BEA\." + re.escape(name) + r" \(.*?\))!';"
+    match = re.search(pattern, sql, re.S)
+    assert match, name
+    return re.sub(r'VARCHAR2\((\d+) BYTE\)', r'VARCHAR(\1)', match[1]) + ';'
+schema=table_ddl('HTH_API_PASSWORD_CODE')
+profile_schema=table_ddl('HTH_USER_PROFILE')
 JAVA_SOURCE=r"""
 import java.sql.*;import java.util.*;import java.util.logging.*;
 import com.ofss.digx.cz.bea.app.hosttohost.util.HthApiPasswordCrypto;

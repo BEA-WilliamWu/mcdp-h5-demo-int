@@ -1,167 +1,105 @@
-# 261221 HTH Onboarding | DBA runbook
+# HTH onboarding 261221 | Database release
 
-Use this package for a first installation on BCO with Inquiry already in service. Use the original package to recover any installation started with the earlier combined installer. Its journal covers both owners.
+## SQL-only delivery for Operations
 
-## 1. Choose one environment
+Use the prepared package for **one environment**. The files under `consulting/db/branch_change_history/261221_BCOHTH/` are blank release templates. The restricted UATC test package is supplied separately. Keep application and batch writes stopped. Start in a dedicated session with no pending work. Operators enter no parameters.
 
-| Environment | HTH login and current schema | HTH directory | BCO directory |
-| --- | --- | --- | --- |
-| PROD | `HTH_BEA` | `HTH_BEA/prod/` | `BCO/` |
-| UATC | `BEA_HTHUAT` | `HTH_BEA/uatc/` | `BCO/` |
+**UATC prerequisite** — Release Engineering must first confirm that the 15 December 2026 partial installation has been restored to the approved baseline. Preserve the original journals. Never clear them to force a rerun. This package cannot repair or reverse that earlier installation.
 
-The MCDP directory is `hth-261221/consulting/db/branch_change_history/261221_BCOHTH/`. The three owner archives contain one SQL directory each. Give the BCO team the common package and the HTH team only the package for the selected environment. Verify `SHA256SUMS` from each extracted package root or from `hth-261221/` in MCDP using `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS. Keep each driver beside its numbered files. Run the drivers once in the sequence below. The original step numbers are retained for troubleshooting.
+1. Use the owner shown below for each folder in the same target PDB. Select only the direct SQL files. Run them as scripts in ascending order, one at a time. A separate connection per file is supported.
+2. Exclude all subfolders. Never add the optional switches, synonyms, policy assignments (`BCO/policy_grants/`), checks or recovery scripts to the normal batch.
+3. Stop on the first failure. Retain the restricted log and all recovery tables. Report the failed filename to Release Engineering. Avoid automatic recovery.
 
-| Order | Account | Working directory | Script or action |
-| --- | --- | --- | --- |
-| 1 | BCO configuration owner | `BCO/` | Run `00_prechecks.sql` with the six BCO binds. Leave this session available. |
-| 2 | HTH owner | Selected HTH directory | Run `hth_onboarding.sql` with the runtime account bind. Verify HTH before continuing. |
-| 3 | BCO configuration owner | `BCO/` | Run `bcohth_hth_onboarding.sql` with the six BCO binds. It repeats the prechecks. |
-| 4 | BCO configuration owner | `BCO/` | Verify the BCO phase, then run `BCOHTH_ONBOARDING_UI_TOGGLES.sql`. |
+| Order | UATC | Production | Direct files |
+|---|---|---|---|
+| 1 | `HTH/uatc/` as BEA_HTHUAT | `HTH/prod/` as HTH_BEA | 01 tables and indexes, 02 API catalogue |
+| 2 | `BCO/` as the approved UATC BCO owner | `BCO/` as the approved production BCO owner | 01 through 07 below |
 
-### Before starting
+| BCO file | Purpose |
+|---|---|
+| `01_create_recovery_tables.sql` | Create the release journal and three tables for restoring the original configuration and task values. |
+| `02_adapter_config.sql` | Validate the inputs, then configure Code encryption, password policy and the DSP management connection. |
+| `03_menu_and_policy.sql` | Register tasks, menu access, resources, entitlements and standard policy mappings. |
+| `04_authentication.sql` | Register authentication rules and parameters. |
+| `05_day_one_config.sql` | Apply application settings. Preserve existing switches and insert missing switches as N. |
+| `06_error_messages.sql` | Register error messages in three locales. |
+| `07_notification.sql` | Register notification templates and routing. Verify the completed release. |
 
-- Confirm the change window, database, PDB, both owner accounts and the application runtime account. Both owners need quota and permission to create tables in their own schemas. The HTH owner grants access to its own business tables. The BCO owner needs no DDL privileges on HTH.
-- Record existing BM/CM flag values, Inquiry results and the approved backup or restore point. Stop application and job writes until acceptance or recovery is complete. Preserve table identities and ROWIDs during the rollback window.
-- For UATC, have the application team verify that the deployed Java queries and ORM mappings resolve to `BEA_HTHUAT`. The source still qualifies queries with `HTH_BEA`. An unresolved owner can cause `ORA-00942`, including on user lookup. These SQL scripts do not redirect application queries.
-- Open a dedicated UTF-8 SQL*Plus session in each selected directory. Run the following in every new session, including recovery sessions. Compare the results to the approved environment before proceeding. Use the actual owner login. Changing only CURRENT_SCHEMA will fail the owner checks.
+Table grants require a separate DBA request. If requested, create private synonyms as the BCO datasource owner after HTH installation and table access. No HTH owner creates synonyms.
 
-```sql
-SET AUTOCOMMIT OFF
-SET DEFINE OFF
-SET ECHO OFF
-SET VERIFY OFF
-WHENEVER SQLERROR EXIT FAILURE ROLLBACK
-WHENEVER OSERROR EXIT FAILURE ROLLBACK
+### UATC BCO regression test only
 
-SELECT SYS_CONTEXT('USERENV','DB_NAME') DB_NAME,
-       SYS_CONTEXT('USERENV','CON_NAME') PDB,
-       SYS_CONTEXT('USERENV','SESSION_USER') LOGIN_OWNER,
-       SYS_CONTEXT('USERENV','CURRENT_SCHEMA') CURRENT_SCHEMA
-FROM DUAL;
-```
+Release Engineering should extract the encrypted archive from the release root into a new restricted folder before handing the SQL to Operations. Keep the password separate from Git and deployment logs. Use the included DBA-Execution.md. The direct SQL files are prefilled. Leave the optional UI and policy scripts out of the batch. Use this package only after restoring the original UATC baseline or for a controlled retry of the same V3 package. Do not use the dummy DSP settings for onboarding or production.
 
-Use the approved parameter source for this environment. Declare and populate the following VARCHAR2 binds in the indicated sessions before opening a spool. Keep keys and credentials out of files and logs. For example, declare the application account bind with `VARIABLE HTH_RUNTIME_OWNER VARCHAR2(4000)`.
+### Release preparation for the blank templates
 
-| Session | Bind | Required value |
-| --- | --- | --- |
-| HTH | `HTH_RUNTIME_OWNER` | Existing application account that receives direct privileges on the 13 tables. Use an account distinct from the HTH owner. |
-| BCO | `BM_MAKER_POLICY` | Approved existing maker policy |
-| BCO | `BM_APPROVER_POLICY` | Approved existing approver policy |
-| BCO | `HTH_CODE_KEY` | Base64 AES-256 key that decodes to 32 bytes |
-| BCO | `DSP_MGMT_URL` | Environment-specific HTTPS management endpoint |
-| BCO | `DSP_MGMT_CLIENT_ID` | DSP management client ID |
-| BCO | `DSP_MGMT_CLIENT_SECRET` | DSP management client secret |
+Start with existing BCO and Inquiry, without a prior onboarding installation, or resume this exact version after a controlled stop. Confirm the PDB, owner names, maintenance window, stopped writes and approved backup. For an older installation use its original recovery procedure or the approved restore point first. The current BCO installer and fallback accept only the 261221-V3 journal.
 
-## 2. Install
+Use a new restricted folder outside Git. Copy BCO and only the matching HTH environment. Keep only the matching BCO check and synonym subfolders for that environment. Never merge deliveries. Fill the empty `q'[]'` constants in the two files below before handoff. Use another Oracle delimiter if the value contains `]'`. The execution account must own the BCO tables and use its own current schema. Both installation owners need CREATE TABLE and quota in their own schemas.
 
-Stop at the first SQL, OS or SQL*Plus error, including any `SP2-` message. A failed SQL guard raises `ORA-01476`. Retain the last `RELEASE_STEP` and `RELEASE_CHECK`. Oracle commits DDL and grants implicitly. Each owner has a separate transaction and journal.
+| File | Release values |
+|---|---|
+| `BCO/01_create_recovery_tables.sql` | BCO_OWNER, the approved BCO login for the target PDB |
+| `BCO/02_adapter_config.sql` | HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET |
 
-### BCO preflight
+Use a separate Base64-encoded 32-byte Code key per environment. Use the existing key on retries. All instances in the environment share that key. Use the HTTPS management endpoint. Protect the finished scripts, archives and logs as secrets. Disable SQL tracing and command echo.
 
-```sql
-@00_prechecks.sql
-```
+The regular installation leaves the BCM high-risk list unchanged and does not assign BM policies to users. Keep certificate registration and authentication in scope. Review the deferred risk-list integration before BCM activation.
 
-Expect every check to return 1. This step only reads the BCO tables.
+### Interrupted installations
 
-### HTH installation
+BCO 01 creates HTH261221_FB_LOG, HTH261221_FB_CFG, HTH261221_FB_CZCFG and HTH261221_FB_TASK. The log identifies the release, tables, added rows and completed files. The backup tables retain the prior values for DIGX_FW_CONFIG_ALL_O, DIGX_CZ_FW_CONFIG_ALL_O and DIGX_CM_TASK. Retain them through acceptance.
 
-```sql
-SPOOL hth261221-owner-install.log
-@hth_onboarding.sql
-SPOOL OFF
-```
+Each BCO file from 02 to 07 commits its business changes and completion marker together. Earlier successful files remain committed if a later file fails. While writes remain suspended, fix the failure and rerun the same approved BCO set from 01. Completed steps validate and skip their writes. Files cannot jump over an incomplete step. The release remains PARTIAL until 07 succeeds. Incomplete DDL, a different installer, changed protected data or a damaged journal requires DBA review. Never drop or edit the journal to bypass a stop.
 
-Expect `HTH261221:APPLIED`, `OWN_LOG=1`, `OWN_HTH=13` and `SEED=11`. The HTH owner records object IDs and seed ROWIDs in `HTH261221_OBJ_LOG`. It grants SELECT, INSERT, UPDATE and DELETE on each business table, 52 privileges in total. Verify read access in a separate runtime session. Run `SELECT COUNT(*) FROM HTH_BEA.HTH_API_MASTER;` for PROD or `SELECT COUNT(*) FROM BEA_HTHUAT.HTH_API_MASTER;` for UATC. Expect seven rows.
+### Optional UI switches
 
-### BCO installation
+Run exactly one file as the BCO owner after 07 succeeds, only when approved. These are separate actions. Each updates both CM and BM in DayOneConfig for OBDX_BU and commits. Neither changes Inquiry. Repeating the same action preserves the requested state.
 
-```sql
-SPOOL hth261221-bco-install.log
-@bcohth_hth_onboarding.sql
-SELECT ITEM AS BCO_PHASE FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE';
-SELECT REC_TYPE, COUNT(*) AS ROWS_RECORDED
-FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('SCOPE','OWN_AUX','SHARED')
-GROUP BY REC_TYPE ORDER BY REC_TYPE;
-SPOOL OFF
-```
+| Action | File |
+|---|---|
+| Enable both onboarding entry points | `BCO/ui_toggles/enable.sql` |
+| Disable both onboarding entry points | `BCO/ui_toggles/disable.sql` |
 
-Expect `HTH261221:APPLIED`, `SCOPE=1`, `OWN_AUX=4` and `SHARED=23`. The BCO owner holds the four recovery tables `HTH261221_FB_LOG`, `HTH261221_FB_CFG`, `HTH261221_FB_CZCFG` and `HTH261221_FB_TASK`. Steps 03 through 10 share a single BCO configuration transaction. Do not commit between files.
+### Optional BM permissions
 
-### BCO UI flags
+Use `BCO/check/02_bm_user_policies.sql` for the approved users on a restricted working copy. The access owner must approve the distinct maker and approver policies and all affected users. When approved during the stopped window, prepare BM_MAKER_POLICY and BM_APPROVER_POLICY in `BCO/policy_grants/01_bm_policy_grants.sql`. Run it as the BCO owner after 07. It adds only missing mappings from the five maker and seven approver permissions. A policy change affects everyone sharing that policy.
 
-```sql
-SPOOL hth261221-ui.log
-@BCOHTH_ONBOARDING_UI_TOGGLES.sql
-SELECT PROP_ID, PROP_VALUE FROM DIGX_CZ_FW_CONFIG_ALL_O
-WHERE PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
-  AND PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING')
-ORDER BY PROP_ID;
-SELECT COUNT(*) AS PENDING_FLAGS FROM HTH261221_FB_LOG WHERE REC_TYPE='UI_PENDING';
-SPOOL OFF
-```
+### Optional private synonyms
 
-Expect one row per flag and zero pending flags. Existing Y/N values remain unchanged. Missing flags start at N. This step commits separately. Verify BCO login, user lookup, maintenance, approvals, existing HTH Inquiry and the Onboarding paths approved for the environment. Keep both owners' recovery tables until the rollback window closes.
+Use the BCO datasource owner with its own current schema. First obtain the approved read/write grants on the 13 HTH business tables through the DBA ticket. Use a fresh session with no pending work.
 
-## 3. Recover while writes remain stopped
+| Environment | File to run as BCO | HTH target |
+|---|---|---|
+| UATC | `BCO/synonyms/uatc/01_create_private_synonyms.sql` | BEA_HTHUAT |
+| Production | `BCO/synonyms/prod/01_create_private_synonyms.sql` | HTH_BEA |
 
-Roll back uncommitted work in the failed session first. Reconnect and verify the PDB and owner. Determine the last committed phase from each owner's journal. Run the corresponding query only if the table exists.
+The BCO login needs CREATE SYNONYM to add missing names. If the privilege is unavailable, use the DBA ticket. The script checks target visibility and read access, skips exact local matches, and stops on local or public name conflicts. It issues no grants. Save every attempt's output. Oracle commits each DDL operation separately. Resume with the same file and login after resolving a failure.
 
-| Owner | Phase query |
-| --- | --- |
-| HTH | `SELECT ITEM FROM HTH261221_OBJ_LOG WHERE REC_TYPE='RELEASE';` |
-| BCO | `SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE';` |
+### Application access and optional diagnostics
 
-| Condition | Action |
-| --- | --- |
-| Precheck failed without release objects | Correct the input or prerequisite. No cleanup is required for that owner. |
-| HTH started but BCO never wrote anything | Perform A and C below. |
-| BCO started, including a failure during UI flags or after a commit | Perform A, B and C in order. Stop if any step fails. |
-| Phase ends in `DDL` | Some DDL or grants may already be committed. Follow the sequence for the owners that started. |
-| Phase ends in `APPLIED` | The owner committed its changes. A failed verification can leave this phase. |
-| BCO `RESTORED` or HTH `CLEANUP` | Fix the blocking dependency and repeat the interrupted owner fallback. Never cascade a drop. |
-| Missing journal with objects present, wrong journal, unknown ownership, changed rows, lock conflict, committed pending UI marker or business data | Stop and retain the evidence for DBA review. Never bypass the checks. |
-| Traffic has resumed | Use the site's recovery plan and coordinate with the application and business owners. |
+Use the same EAR and ORM mappings for both environments. Each applicable datasource must resolve all 13 business tables in the target PDB. HTH261221_OBJ_LOG is excluded. Replace `<env>` with `uatc` or `prod`.
 
-### A. Check HTH before changing BCO
+| Read-only file | Connection and purpose |
+|---|---|
+| `HTH/<env>/check/01_installation.sql` | HTH owner. Check the phase, 13 business tables, 7 APIs, 4 URIs and direct grants. |
+| `BCO/check/01_configuration.sql` | BCO owner. Show the release phase, step counts, populated adapter counts and UI switches. |
+| `BCO/check/02_bm_user_policies.sql` | BCO owner. Look up the approved users' policies. |
+| `BCO/check/03_synonyms.sql` | BCO login. Compare all 13 names and owners with the environment above. |
+| `BCO/check/<env>/01_synonym_access.sql` | BCO login. Check the session, privilege, target visibility and existing mappings. |
+| `BCO/check/<env>/02_runtime.sql` | BCO application login. Check for 13 matching mappings and a zero-row query resolving all 13 names. This does not prove write access. |
 
-Use the selected HTH directory and owner. The check verifies ownership, table identities, business data and catalogue rows without dropping tables. Set the mode explicitly for every call. A failed check blocks the recovery sequence.
+The BCO user list also reads HTH_USER_PROFILE. Confirm access through the actual DIGX and NONXA connections and test login, user maintenance, approvals, Inquiry and authorized HTH operations before reopening traffic.
 
-```sql
-VARIABLE HTH_FALLBACK_MODE VARCHAR2(20)
-EXEC :HTH_FALLBACK_MODE := 'CHECK';
-@fallback/hth_onboarding_fallback.sql
-```
+### Approved recovery across both modules
 
-### B. Restore BCO
+Keep writes stopped. Use one file at a time, with approval for the target PDB. Never run a fallback folder as a batch. Use `uatc` or `prod` for `<env>`. Only include modules that were started. Stop on errors or unexpected data.
 
-Use the original BCO configuration owner in `BCO/`. This script restores the saved configuration and removes only recorded additions, including UI flags created by the release. If the BCO recovery fails, keep all HTH tables in place.
+| Order | Login | Action |
+|---|---|---|
+| 1 | HTH owner | `HTH/<env>/fallback/01_check_recovery.sql` checks HTH identities, seed rows and business data. |
+| 2 | BCO owner | `BCO/fallback/02_restore_bco.sql` reverses the completed V3 steps and recorded BM additions. It restores original switches and removes those inserted by this release. |
+| External | BCO owner and DBA | Reconcile synonym logs and the DBA ticket. Reverse only confirmed new mappings and access. Preserve all pre-existing access. |
+| 3 | HTH owner | `HTH/<env>/fallback/03_cleanup_hth.sql` rechecks and removes the recorded release tables. |
 
-```sql
-@fallback/bcohth_hth_onboarding_fallback.sql
-```
-
-Confirm that the original flag values and BCO configuration are restored and the four BCO recovery tables are gone.
-
-### C. Remove the HTH installation
-
-Return to the selected HTH directory and owner. Proceed only once BCO is restored or the DBA has confirmed that BCO never started. Separate owner sessions cannot enforce this order for each other. The script repeats the HTH safety checks before cleanup.
-
-```sql
-VARIABLE HTH_FALLBACK_MODE VARCHAR2(20)
-EXEC :HTH_FALLBACK_MODE := 'CLEANUP';
-@fallback/hth_onboarding_fallback.sql
-```
-
-Verify the removal of the 13 newly created HTH business tables, their grants and `HTH261221_OBJ_LOG`. Compare BCO and Inquiry results with the original checks. Retain both owners' logs.
-
-## 4. File map
-
-| Owner | Steps | Purpose |
-| --- | --- | --- |
-| HTH | 00, 01, 02 | Verify the login, runtime account and empty target. Create the local journal, business tables, indexes and constraints. Grant runtime access. |
-| HTH | 04, 10 | Seed seven APIs and four URI mappings. Verify the grants, record the catalogue rows and commit. |
-| BCO | 00, 01, 03 | Check prerequisites, create the BCO journal tables, lock the 23 shared tables and snapshot the original values. |
-| BCO | 05, 06, 07 | Apply menu, entitlement, authentication, Day One and adapter configuration. |
-| BCO | 08, 09, 10 | Register error messages and notifications, journal new rows, commit and verify. |
-| BCO | UI flags | Preserve existing switches and add missing BM/CM flags in a separate transaction. |
+Each `HTH261221_SYN|CREATED` line identifies the PDB, login, name, owner, object ID and last DDL time. If the log is unavailable or the object changed, refer the case to the DBA before removing any mapping. The recovery files issue no grants, revocations or synonym DDL. Keep the previous application package and matching ORM files for application rollback.

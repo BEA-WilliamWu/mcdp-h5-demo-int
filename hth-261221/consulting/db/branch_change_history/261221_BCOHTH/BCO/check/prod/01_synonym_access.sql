@@ -1,3 +1,7 @@
+SET DEFINE OFF
+SET SQLBLANKLINES ON
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 -- Optional, read only. Run through the application login before creating private synonyms.
 -- Review the login, schema, PDB and target. A missing privilege is harmless if all names match.
 SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name,

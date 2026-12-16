@@ -29,6 +29,7 @@ DECLARE
   v_objects NUMBER;
   v_version NUMBER;
   v_last NUMBER := 1;
+  v_carry NUMBER := 0;
   v_added NUMBER := 0;
   v_backups NUMBER := 0;
   -- Oracle can advance the whole block SCN when a UI switch changes. Compare the three
@@ -36,6 +37,7 @@ DECLARE
 
   TYPE flags IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
   v_cert_exists flags;
+
 
   PROCEDURE require_ok(p_ok BOOLEAN, p_message VARCHAR2) IS
   BEGIN
@@ -67,6 +69,17 @@ DECLARE
           AND PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
             'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')!')=3,
       'Changed or missing DayOneConfig rows');
+    IF v_carry=1 THEN
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_CZCFG b
+        WHERE b.PROP_ID NOT IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
+          'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')
+          AND NOT EXISTS (SELECT 1 FROM DIGX_CZ_FW_CONFIG_ALL_O c WHERE c.ROWID=CHARTOROWID(b.RID)
+            AND c.PROP_ID=b.PROP_ID AND c.PREFERENCE_NAME=b.PREFERENCE_NAME
+            AND c.DETERMINANT_VALUE=b.DETERMINANT_VALUE AND DECODE(c.PROP_VALUE,b.INSTALLED_VALUE,1,0)=1
+            AND DECODE(c.LAST_UPDATED_BY,b.INSTALLED_BY,1,0)=1
+            AND DECODE(c.LAST_UPDATED_DATE,b.INSTALLED_DATE,1,0)=1)!')=0,
+        'Changed earlier configuration row');
+    END IF;
   END;
   PROCEDURE inspect_journal(p_check_rows BOOLEAN) IS
     n NUMBER;
@@ -78,7 +91,7 @@ DECLARE
     v_stage := 'BCO recovery journal';
     require_ok(USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),'Use the BCO owner directly');
     v_version := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='INSTALLER' AND ITEM='261221-V3'!');
-    require_ok(v_version=1,'Older or incomplete installation. Stop and restore the approved baseline before a new install');
+    require_ok(v_version=1,'Unknown installer or incomplete setup. Run BCO 01 first');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1
       AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('SCOPE','INSTALLER','BEFORE')!')=2,
       'Wrong or incomplete BCO scope');
@@ -98,12 +111,15 @@ DECLARE
       require_ok(n=1,'Missing step '||v_steps(i));
       touched := v_ends(i);
     END LOOP;
+    v_carry := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY' AND ITEM='BCO'!');
+    require_ok(v_carry<=1,'Duplicate BCO carry-forward record');
+    IF v_carry=1 THEN touched:=v_tables.COUNT; END IF;
     v_added := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='ADDED'!');
     v_backups := scalar_count('SELECT (SELECT COUNT(*) FROM HTH261221_FB_CFG)+
       (SELECT COUNT(*) FROM HTH261221_FB_CZCFG)+(SELECT COUNT(*) FROM HTH261221_FB_TASK) FROM DUAL');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'!')=touched
-      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS')!')=v_added
-      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE='STEP'!')=v_backups
+      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS','CARRY')!')=v_added
+      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','CARRY')!')=v_backups
       AND scalar_count(q'!SELECT COUNT(*) FROM (SELECT DISTINCT ITEM,RID FROM HTH261221_FB_LOG
         WHERE REC_TYPE='ADDED' AND RID IS NOT NULL AND ITEM IN
         (SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'))!')=v_added,'Incomplete recovery inventory');
@@ -114,16 +130,17 @@ DECLARE
         AND NVL(o.DATA_OBJECT_ID,-1)=NVL(j.DATA_ID,-1) WHERE j.REC_TYPE='SHARED' AND j.ITEM=:t!'
         INTO n USING t;
       require_ok(n=1,'Missing, moved or replaced '||t);
-      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' THEN
+      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' AND v_last>=5 THEN
         check_settings;
       ELSIF p_check_rows THEN
         EXECUTE IMMEDIATE q'!SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG
-          WHERE REC_TYPE IN ('SHARED','BM_ACCESS') AND ITEM=:t!' INTO cutoff USING t;
+          WHERE REC_TYPE IN ('SHARED','BM_ACCESS','UI_FLAGS') AND ITEM=:t!' INTO cutoff USING t;
         EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
           ||'AND NOT EXISTS (SELECT 1 FROM '||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
           INTO n USING t,cutoff;
         require_ok(n=0,'Missing or modified release row in '||t);
         backup := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
+                         WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
                          WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
         IF backup IS NOT NULL THEN
           EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' j WHERE NOT EXISTS (SELECT 1 FROM '
@@ -183,8 +200,78 @@ DECLARE
       AND INSTR(','||REPLACE(UPPER(PROP_VALUE),' ','')||',',',HTH_API_SERVICE_EDIT_SUCCESS,')>0;
     require_ok(v_total=1,'SMS dispatcher configuration');
   END;
+  PROCEDURE put_1_fw_config_all_b(
+      p_PROP_ID DIGX_FW_CONFIG_ALL_B.PROP_ID%TYPE,
+      p_CATEGORY_ID DIGX_FW_CONFIG_ALL_B.CATEGORY_ID%TYPE,
+      p_PROP_VALUE DIGX_FW_CONFIG_ALL_B.PROP_VALUE%TYPE,
+      p_FACTORY_SHIPPED_FLAG DIGX_FW_CONFIG_ALL_B.FACTORY_SHIPPED_FLAG%TYPE,
+      p_PROP_COMMENTS DIGX_FW_CONFIG_ALL_B.PROP_COMMENTS%TYPE,
+      p_SUMMARY_TEXT DIGX_FW_CONFIG_ALL_B.SUMMARY_TEXT%TYPE,
+      p_CREATED_BY DIGX_FW_CONFIG_ALL_B.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_FW_CONFIG_ALL_B.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_FW_CONFIG_ALL_B.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATED_DATE DIGX_FW_CONFIG_ALL_B.LAST_UPDATED_DATE%TYPE,
+      p_OBJECT_STATUS DIGX_FW_CONFIG_ALL_B.OBJECT_STATUS%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_FW_CONFIG_ALL_B.OBJECT_VERSION_NUMBER%TYPE,
+      p_EDITABLE DIGX_FW_CONFIG_ALL_B.EDITABLE%TYPE,
+      p_CATEGORY_DESCRIPTION DIGX_FW_CONFIG_ALL_B.CATEGORY_DESCRIPTION%TYPE) IS
+    r DIGX_FW_CONFIG_ALL_B%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_FW_CONFIG_ALL_B t
+       WHERE (t.PROP_ID=p_PROP_ID OR (t.PROP_ID IS NULL AND p_PROP_ID IS NULL))
+        AND (t.CATEGORY_ID=p_CATEGORY_ID OR (t.CATEGORY_ID IS NULL AND p_CATEGORY_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_FW_CONFIG_ALL_B (PROP_ID,CATEGORY_ID,PROP_VALUE,FACTORY_SHIPPED_FLAG,PROP_COMMENTS,SUMMARY_TEXT,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER,EDITABLE,CATEGORY_DESCRIPTION)
+          VALUES (p_PROP_ID,p_CATEGORY_ID,p_PROP_VALUE,p_FACTORY_SHIPPED_FLAG,p_PROP_COMMENTS,p_SUMMARY_TEXT,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATED_DATE,p_OBJECT_STATUS,p_OBJECT_VERSION_NUMBER,p_EDITABLE,p_CATEGORY_DESCRIPTION);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_FW_CONFIG_ALL_B business key');
+    END;
+    require_ok(((r.PROP_VALUE=p_PROP_VALUE) OR (r.PROP_VALUE IS NULL AND p_PROP_VALUE IS NULL))
+      AND ((r.FACTORY_SHIPPED_FLAG=p_FACTORY_SHIPPED_FLAG) OR (r.FACTORY_SHIPPED_FLAG IS NULL AND p_FACTORY_SHIPPED_FLAG IS NULL))
+      AND ((r.PROP_COMMENTS=p_PROP_COMMENTS) OR (r.PROP_COMMENTS IS NULL AND p_PROP_COMMENTS IS NULL))
+      AND ((r.SUMMARY_TEXT=p_SUMMARY_TEXT) OR (r.SUMMARY_TEXT IS NULL AND p_SUMMARY_TEXT IS NULL))
+      AND ((r.OBJECT_STATUS=p_OBJECT_STATUS) OR (r.OBJECT_STATUS IS NULL AND p_OBJECT_STATUS IS NULL))
+      AND ((r.EDITABLE=p_EDITABLE) OR (r.EDITABLE IS NULL AND p_EDITABLE IS NULL))
+      AND ((r.CATEGORY_DESCRIPTION=p_CATEGORY_DESCRIPTION) OR (r.CATEGORY_DESCRIPTION IS NULL AND p_CATEGORY_DESCRIPTION IS NULL)),
+      'Conflicting existing DIGX_FW_CONFIG_ALL_B row');
+  END;
+  PROCEDURE put_2_fw_config_all_o(
+      p_PROP_ID DIGX_FW_CONFIG_ALL_O.PROP_ID%TYPE,
+      p_PREFERENCE_NAME DIGX_FW_CONFIG_ALL_O.PREFERENCE_NAME%TYPE,
+      p_PROP_VALUE DIGX_FW_CONFIG_ALL_O.PROP_VALUE%TYPE,
+      p_DETERMINANT_VALUE DIGX_FW_CONFIG_ALL_O.DETERMINANT_VALUE%TYPE,
+      p_CREATED_BY DIGX_FW_CONFIG_ALL_O.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_FW_CONFIG_ALL_O.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_FW_CONFIG_ALL_O.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATED_DATE DIGX_FW_CONFIG_ALL_O.LAST_UPDATED_DATE%TYPE) IS
+    r DIGX_FW_CONFIG_ALL_O%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_FW_CONFIG_ALL_O t
+       WHERE (t.PROP_ID=p_PROP_ID OR (t.PROP_ID IS NULL AND p_PROP_ID IS NULL))
+        AND (t.PREFERENCE_NAME=p_PREFERENCE_NAME OR (t.PREFERENCE_NAME IS NULL AND p_PREFERENCE_NAME IS NULL))
+        AND (t.DETERMINANT_VALUE=p_DETERMINANT_VALUE OR (t.DETERMINANT_VALUE IS NULL AND p_DETERMINANT_VALUE IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_FW_CONFIG_ALL_O (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
+          VALUES (p_PROP_ID,p_PREFERENCE_NAME,p_PROP_VALUE,p_DETERMINANT_VALUE,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATED_DATE);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_FW_CONFIG_ALL_O business key');
+    END;
+    require_ok(((r.PROP_VALUE=p_PROP_VALUE) OR (r.PROP_VALUE IS NULL AND p_PROP_VALUE IS NULL)),
+      'Conflicting existing DIGX_FW_CONFIG_ALL_O row');
+  END;
 BEGIN
   LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
+  IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY'!')>0 THEN
+    LOCK TABLE DIGX_CZ_FW_CONFIG_ALL_O,
+    DIGX_FW_CONFIG_ALL_B,
+    DIGX_FW_CONFIG_ALL_O IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   inspect_journal(TRUE);
   require_ok(v_last>=4,'Run BCO files in numerical order from 01');
 
@@ -197,22 +284,30 @@ BEGIN
 
   -- Record only this file's changes, in the same transaction as its completion marker.
   v_stage := '05_day_one_config snapshot';
-  LOCK TABLE DIGX_CZ_FW_CONFIG_ALL_O,
+  IF v_carry=0 THEN
+    LOCK TABLE DIGX_CZ_FW_CONFIG_ALL_O,
     DIGX_FW_CONFIG_ALL_B,
     DIGX_FW_CONFIG_ALL_O IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   FOR i IN 12..14 LOOP
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''BEFORE'', :t, ROWIDTOCHAR(ROWID) FROM '||v_tables(i) USING v_tables(i);
   END LOOP;
   INSERT INTO HTH261221_FB_CFG (RID, PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  SELECT ROWIDTOCHAR(ROWID), PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE FROM DIGX_FW_CONFIG_ALL_O
-   WHERE (PROP_ID = 'TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME = 'DayOneConfig' AND DETERMINANT_VALUE = 'OBDX_BU')
-      OR (PROP_ID = 'CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME = 'CRMConfiguration' AND DETERMINANT_VALUE = 'N');
+  SELECT ROWIDTOCHAR(ROWID), PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE FROM DIGX_FW_CONFIG_ALL_O original_row
+   WHERE ((PROP_ID = 'TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME = 'DayOneConfig' AND DETERMINANT_VALUE = 'OBDX_BU')
+      OR (PROP_ID = 'CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME = 'CRMConfiguration' AND DETERMINANT_VALUE = 'N'))
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_CFG b WHERE b.RID=ROWIDTOCHAR(original_row.ROWID))
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_LOG l WHERE l.REC_TYPE='ADDED'
+       AND l.ITEM='DIGX_FW_CONFIG_ALL_O' AND l.RID=ROWIDTOCHAR(original_row.ROWID));
   INSERT INTO HTH261221_FB_CZCFG (RID, PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  SELECT ROWIDTOCHAR(ROWID), PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE FROM DIGX_CZ_FW_CONFIG_ALL_O
-   WHERE PROP_ID IN ('SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST',
+  SELECT ROWIDTOCHAR(ROWID), PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE FROM DIGX_CZ_FW_CONFIG_ALL_O original_row
+   WHERE (PROP_ID IN ('SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST',
                      'ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING')
-     AND PREFERENCE_NAME = 'DayOneConfig' AND DETERMINANT_VALUE = 'OBDX_BU';
+     AND PREFERENCE_NAME = 'DayOneConfig' AND DETERMINANT_VALUE = 'OBDX_BU')
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_CZCFG b WHERE b.RID=ROWIDTOCHAR(original_row.ROWID))
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_LOG l WHERE l.REC_TYPE='ADDED'
+       AND l.ITEM='DIGX_CZ_FW_CONFIG_ALL_O' AND l.RID=ROWIDTOCHAR(original_row.ROWID));
   check_certificate(FALSE);
   SELECT CASE WHEN N=0 THEN 1 ELSE 0 END INTO v_ok
   FROM (SELECT COUNT(*) N FROM (
@@ -224,17 +319,17 @@ BEGIN
   require_ok(v_ok=1, 'Invalid onboarding flags');
   -- Begin business SQL
   v_stage := '05 statement 1';
-  INSERT INTO DIGX_FW_CONFIG_ALL_B (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS, SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE, CATEGORY_DESCRIPTION) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management submit approval','assembler class for Host to Host Management submit approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management submit approval','assembler class for Host to Host Management submit approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
   v_stage := '05 statement 2';
-  INSERT INTO DIGX_FW_CONFIG_ALL_O (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
   v_stage := '05 statement 3';
-  INSERT INTO DIGX_FW_CONFIG_ALL_B (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS, SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE, CATEGORY_DESCRIPTION) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management edit approval','assembler class for Host to Host Management edit approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management edit approval','assembler class for Host to Host Management edit approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
   v_stage := '05 statement 4';
-  INSERT INTO DIGX_FW_CONFIG_ALL_O (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
   v_stage := '05 statement 5';
-  INSERT INTO DIGX_FW_CONFIG_ALL_B (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS, SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE, CATEGORY_DESCRIPTION) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management disable approval','assembler class for Host to Host Management disable approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management disable approval','assembler class for Host to Host Management disable approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
   v_stage := '05 statement 6';
-  INSERT INTO DIGX_FW_CONFIG_ALL_O (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
   v_stage := '05 statement 7';
   MERGE INTO DIGX_FW_CONFIG_ALL_O T
   USING (SELECT 'TAB_CHANGE_TASK_CODES' PROP_ID, 'DayOneConfig' PREFERENCE_NAME, 'OBDX_BU' DETERMINANT_VALUE FROM DUAL) S
@@ -249,36 +344,43 @@ BEGIN
       END,
       T.LAST_UPDATED_BY = 'system',
       T.LAST_UPDATED_DATE = SYSDATE
+  WHERE DECODE(T.PROP_VALUE,CASE
+        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_ENB,PP_N_HTH_EDT,PP_N_HTH_DIS'
+        ELSE T.PROP_VALUE
+          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_ENB') = 0 THEN ',PP_N_HTH_ENB' ELSE '' END
+          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_EDT') = 0 THEN ',PP_N_HTH_EDT' ELSE '' END
+          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_DIS') = 0 THEN ',PP_N_HTH_DIS' ELSE '' END
+      END,0,1)=1
   WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
   VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_ENB,PP_N_HTH_EDT,PP_N_HTH_DIS', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 8';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_MANAGEMENT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_MANAGEMENT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 9';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_MANAGEMENT_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementApiRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_MANAGEMENT_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementApiRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 10';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_UAM_CLIENT_REGISTRY_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUamClientRegistryRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_UAM_CLIENT_REGISTRY_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUamClientRegistryRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 11';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_REQUEST_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_REQUEST_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 12';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_REQUEST_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestApiRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_REQUEST_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestApiRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 13';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_API_MASTER_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiMasterRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_API_MASTER_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiMasterRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 14';
-  INSERT INTO digx_fw_config_all_b (prop_id, category_id, prop_value, factory_shipped_flag, prop_comments, summary_text, created_by, creation_date, last_updated_by, last_updated_date, object_status, object_version_number, editable, category_description) VALUES ('HTH_API_URI_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiUriRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
+  put_1_fw_config_all_b('HTH_API_URI_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiUriRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 15';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_MANAGEMENT_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_MANAGEMENT_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 16';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_MANAGEMENT_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementApiRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_MANAGEMENT_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementApiRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 17';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_UAM_CLIENT_REGISTRY_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUamClientRegistryRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_UAM_CLIENT_REGISTRY_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUamClientRegistryRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 18';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_REQUEST_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_REQUEST_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 19';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_REQUEST_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestApiRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_REQUEST_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthRequestApiRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 20';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_API_MASTER_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiMasterRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_API_MASTER_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiMasterRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 21';
-  INSERT INTO digx_fw_config_all_o (prop_id, preference_name, prop_value, determinant_value, created_by, creation_date, last_updated_by, last_updated_date) VALUES ('HTH_API_URI_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiUriRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_API_URI_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiUriRepositoryAdapter', 'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 22';
   IF NOT v_cert_exists(6) THEN
     INSERT INTO DIGX_FW_CONFIG_ALL_B (
@@ -320,6 +422,11 @@ BEGIN
       END,
       T.LAST_UPDATED_BY = 'system',
       T.LAST_UPDATED_DATE = SYSDATE
+  WHERE DECODE(T.PROP_VALUE,CASE
+        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
+        ELSE T.PROP_VALUE
+          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN ',PP_N_HTH_CERT_UPL' ELSE '' END
+      END,0,1)=1
   WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
   VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_CERT_UPL', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 25';
@@ -334,14 +441,15 @@ BEGIN
       END,
       T.LAST_UPDATED_BY = 'system',
       T.LAST_UPDATED_DATE = SYSDATE
+  WHERE DECODE(T.PROP_VALUE,CASE
+        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
+        ELSE T.PROP_VALUE
+          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN '~PP_N_HTH_CERT_UPL' ELSE '' END
+      END,0,1)=1
   WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
   VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_CERT_UPL', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 26';
-  INSERT INTO digx_fw_config_all_b (
-    prop_id, category_id, prop_value, factory_shipped_flag, prop_comments,
-    summary_text, created_by, creation_date, last_updated_by, last_updated_date,
-    object_status, object_version_number, editable, category_description
-  ) VALUES (
+  put_1_fw_config_all_b(
     'HTH_CERTIFICATE_LOCAL_REPOSITORY_ADAPTER',
     'repositoryadapterconfig',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthCertificateRepositoryAdapter',
@@ -349,11 +457,7 @@ BEGIN
     null, null, 'N', null
   );
   v_stage := '05 statement 27';
-  INSERT INTO digx_fw_config_all_b (
-    prop_id, category_id, prop_value, factory_shipped_flag, prop_comments,
-    summary_text, created_by, creation_date, last_updated_by, last_updated_date,
-    object_status, object_version_number, editable, category_description
-  ) VALUES (
+  put_1_fw_config_all_b(
     'HTH_CERTIFICATE_REQUEST_LOCAL_REPOSITORY_ADAPTER',
     'repositoryadapterconfig',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthCertificateRequestRepositoryAdapter',
@@ -361,10 +465,7 @@ BEGIN
     null, null, 'N', null
   );
   v_stage := '05 statement 28';
-  INSERT INTO digx_fw_config_all_o (
-    prop_id, preference_name, prop_value, determinant_value,
-    created_by, creation_date, last_updated_by, last_updated_date
-  ) VALUES (
+  put_2_fw_config_all_o(
     'HTH_CERTIFICATE_LOCAL_REPOSITORY_ADAPTER',
     'RepositoryAdapterFactories',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthCertificateRepositoryAdapter',
@@ -372,10 +473,7 @@ BEGIN
     'ofssuser', SYSDATE, 'ofssuser', SYSDATE
   );
   v_stage := '05 statement 29';
-  INSERT INTO digx_fw_config_all_o (
-    prop_id, preference_name, prop_value, determinant_value,
-    created_by, creation_date, last_updated_by, last_updated_date
-  ) VALUES (
+  put_2_fw_config_all_o(
     'HTH_CERTIFICATE_REQUEST_LOCAL_REPOSITORY_ADAPTER',
     'RepositoryAdapterFactories',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthCertificateRequestRepositoryAdapter',
@@ -383,11 +481,7 @@ BEGIN
     'ofssuser', SYSDATE, 'ofssuser', SYSDATE
   );
   v_stage := '05 statement 30';
-  INSERT INTO digx_fw_config_all_b (
-    prop_id, category_id, prop_value, factory_shipped_flag, prop_comments,
-    summary_text, created_by, creation_date, last_updated_by, last_updated_date,
-    object_status, object_version_number, editable, category_description
-  ) VALUES (
+  put_1_fw_config_all_b(
     'HTH_USER_PROFILE_LOCAL_REPOSITORY_ADAPTER',
     'repositoryadapterconfig',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserProfileRepositoryAdapter',
@@ -395,10 +489,7 @@ BEGIN
     null, null, 'N', null
   );
   v_stage := '05 statement 31';
-  INSERT INTO digx_fw_config_all_o (
-    prop_id, preference_name, prop_value, determinant_value,
-    created_by, creation_date, last_updated_by, last_updated_date
-  ) VALUES (
+  put_2_fw_config_all_o(
     'HTH_USER_PROFILE_LOCAL_REPOSITORY_ADAPTER',
     'RepositoryAdapterFactories',
     'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserProfileRepositoryAdapter',
@@ -406,71 +497,37 @@ BEGIN
     'ofssuser', SYSDATE, 'ofssuser', SYSDATE
   );
   v_stage := '05 statement 32';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
        'approval_assembler',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
        'N', 'assembler class for HTH User Access submit approval',
        'assembler class for HTH User Access submit approval', 'system', SYSDATE,
-       'system', SYSDATE, 'A', 1, 'N', NULL)
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
+       'system', SYSDATE, 'A', 1, 'N', NULL);
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
        'approval_assembler',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
        'N', 'assembler class for HTH User Access edit approval',
        'assembler class for HTH User Access edit approval', 'system', SYSDATE,
-       'system', SYSDATE, 'A', 1, 'N', NULL)
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
+       'system', SYSDATE, 'A', 1, 'N', NULL);
+  put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
        'approval_assembler',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
        'N', 'assembler class for HTH User Access delete approval',
        'assembler class for HTH User Access delete approval', 'system', SYSDATE,
-       'system', SYSDATE, 'A', 1, 'N', NULL)
-  SELECT 1 FROM DUAL;
+       'system', SYSDATE, 'A', 1, 'N', NULL);
   v_stage := '05 statement 33';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
        'ApprovalAssemblers',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
-       '01', 'system', SYSDATE, 'system', SYSDATE)
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
+       '01', 'system', SYSDATE, 'system', SYSDATE);
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
        'ApprovalAssemblers',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
-       '01', 'system', SYSDATE, 'system', SYSDATE)
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
+       '01', 'system', SYSDATE, 'system', SYSDATE);
+  put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
        'ApprovalAssemblers',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
-       '01', 'system', SYSDATE, 'system', SYSDATE)
-  SELECT 1 FROM DUAL;
+       '01', 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 34';
   MERGE INTO DIGX_FW_CONFIG_ALL_O T
   USING (
@@ -494,6 +551,14 @@ BEGIN
       END,
     T.LAST_UPDATED_BY = 'system',
     T.LAST_UPDATED_DATE = SYSDATE
+  WHERE DECODE(T.PROP_VALUE,CASE
+        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
+          THEN 'UAT_N_HUA_NEW,UAT_N_HUA_EDT,UAT_N_HUA_DEL'
+        ELSE T.PROP_VALUE
+          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_NEW') = 0 THEN ',UAT_N_HUA_NEW' ELSE '' END
+          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_EDT') = 0 THEN ',UAT_N_HUA_EDT' ELSE '' END
+          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_DEL') = 0 THEN ',UAT_N_HUA_DEL' ELSE '' END
+      END,0,1)=1
   WHEN NOT MATCHED THEN INSERT
     (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
      CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
@@ -527,6 +592,17 @@ BEGIN
       END,
     T.LAST_UPDATED_BY = 'system',
     T.LAST_UPDATED_DATE = SYSDATE
+  WHERE DECODE(T.PROP_VALUE,CASE
+        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
+          THEN 'UAT_N_HUA_NEW~UAT_N_HUA_EDT~UAT_N_HUA_DEL'
+        ELSE T.PROP_VALUE
+          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_NEW~') = 0
+               THEN '~UAT_N_HUA_NEW' ELSE '' END
+          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_EDT~') = 0
+               THEN '~UAT_N_HUA_EDT' ELSE '' END
+          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_DEL~') = 0
+               THEN '~UAT_N_HUA_DEL' ELSE '' END
+      END,0,1)=1
   WHEN NOT MATCHED THEN INSERT
     (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
      CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
@@ -535,71 +611,33 @@ BEGIN
      'UAT_N_HUA_NEW~UAT_N_HUA_EDT~UAT_N_HUA_DEL', S.DETERMINANT_VALUE,
      'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 36';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('HTH_USER_ACCESS_ACCOUNT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
+  put_1_fw_config_all_b('HTH_USER_ACCESS_ACCOUNT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserAccessAccountRepositoryAdapter',
        'N', 'Persists effective HTH user account grants and performs summary/runtime lookups.',
        'HTH user account grant repository adapter', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE,
-       NULL, 1, 'N', NULL)
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('HTH_USER_ACCESS_ACCOUNT_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
+       NULL, 1, 'N', NULL);
+  put_1_fw_config_all_b('HTH_USER_ACCESS_ACCOUNT_API_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserAccessAccountApiRepositoryAdapter',
        'N', 'Persists effective API grants under an HTH user account grant.',
        'HTH account API grant repository adapter', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE,
-       NULL, 1, 'N', NULL)
-  SELECT 1 FROM DUAL;
+       NULL, 1, 'N', NULL);
   v_stage := '05 statement 37';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('HTH_USER_ACCESS_ACCOUNT_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
+  put_2_fw_config_all_o('HTH_USER_ACCESS_ACCOUNT_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserAccessAccountRepositoryAdapter',
-       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE)
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('HTH_USER_ACCESS_ACCOUNT_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
+       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
+  put_2_fw_config_all_o('HTH_USER_ACCESS_ACCOUNT_API_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserAccessAccountApiRepositoryAdapter',
-       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE)
-  SELECT 1 FROM DUAL;
+       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 38';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_B
-      (PROP_ID, CATEGORY_ID, PROP_VALUE, FACTORY_SHIPPED_FLAG, PROP_COMMENTS,
-       SUMMARY_TEXT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-       LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER, EDITABLE,
-       CATEGORY_DESCRIPTION)
-    VALUES
-      ('HTH_API_PASSWORD_CODE_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
+  put_1_fw_config_all_b('HTH_API_PASSWORD_CODE_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiPasswordCodeRepositoryAdapter',
        'N', 'Persists one-time HTH API password setup codes and their approval-driven lifecycle.',
        'HTH API password code repository adapter', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE,
-       NULL, 1, 'N', NULL)
-  SELECT 1 FROM DUAL;
+       NULL, 1, 'N', NULL);
   v_stage := '05 statement 39';
-  INSERT ALL
-    INTO DIGX_FW_CONFIG_ALL_O
-      (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-       CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-    VALUES
-      ('HTH_API_PASSWORD_CODE_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
+  put_2_fw_config_all_o('HTH_API_PASSWORD_CODE_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiPasswordCodeRepositoryAdapter',
-       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE)
-  SELECT 1 FROM DUAL;
+       'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
   v_stage := '05 statement 40';
   INSERT INTO DIGX_CZ_FW_CONFIG_ALL_O
    (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
@@ -637,8 +675,9 @@ BEGIN
                 LAST_UPDATED_BY,LAST_UPDATED_DATE
            FROM DIGX_CZ_FW_CONFIG_ALL_O
           WHERE PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
-            AND PROP_ID IN ('SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST',
-                            'ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING')) c
+            AND (PROP_ID IN ('SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST',
+                             'ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING')
+              OR ROWIDTOCHAR(ROWID) IN (SELECT RID FROM HTH261221_FB_CZCFG))) c
   ON (b.RID=c.RID)
   WHEN MATCHED THEN UPDATE SET b.INSTALLED_VALUE=c.PROP_VALUE,
     b.INSTALLED_BY=c.LAST_UPDATED_BY,b.INSTALLED_DATE=c.LAST_UPDATED_DATE
@@ -652,11 +691,17 @@ BEGIN
   check_certificate(TRUE);
   verify_step;
   FOR i IN 12..14 LOOP
-    INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
-      SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
-      FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
-      WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
-        AND t.TABLE_NAME=v_tables(i);
+    IF v_carry=1 THEN
+      UPDATE HTH261221_FB_LOG j SET DATA_ID=(SELECT o.DATA_OBJECT_ID FROM USER_OBJECTS o
+          WHERE o.OBJECT_ID=j.OBJ_ID AND o.OBJECT_TYPE='TABLE' AND o.OBJECT_NAME=j.ITEM)
+        WHERE j.REC_TYPE='SHARED' AND j.ITEM=v_tables(i);
+    ELSE
+      INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
+        SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
+        FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
+        WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
+          AND t.TABLE_NAME=v_tables(i);
+    END IF;
     require_ok(SQL%ROWCOUNT=1,'Unexpected table '||v_tables(i));
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''ADDED'', :t, ROWIDTOCHAR(s.ROWID) FROM '||v_tables(i)||' s '

@@ -31,6 +31,7 @@ DECLARE
   v_objects NUMBER;
   v_version NUMBER;
   v_last NUMBER := 1;
+  v_carry NUMBER := 0;
   v_added NUMBER := 0;
   v_backups NUMBER := 0;
   -- Oracle can advance the whole block SCN when a UI switch changes. Compare the three
@@ -66,6 +67,17 @@ DECLARE
           AND PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
             'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')!')=3,
       'Changed or missing DayOneConfig rows');
+    IF v_carry=1 THEN
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_CZCFG b
+        WHERE b.PROP_ID NOT IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
+          'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')
+          AND NOT EXISTS (SELECT 1 FROM DIGX_CZ_FW_CONFIG_ALL_O c WHERE c.ROWID=CHARTOROWID(b.RID)
+            AND c.PROP_ID=b.PROP_ID AND c.PREFERENCE_NAME=b.PREFERENCE_NAME
+            AND c.DETERMINANT_VALUE=b.DETERMINANT_VALUE AND DECODE(c.PROP_VALUE,b.INSTALLED_VALUE,1,0)=1
+            AND DECODE(c.LAST_UPDATED_BY,b.INSTALLED_BY,1,0)=1
+            AND DECODE(c.LAST_UPDATED_DATE,b.INSTALLED_DATE,1,0)=1)!')=0,
+        'Changed earlier configuration row');
+    END IF;
   END;
   PROCEDURE inspect_journal(p_check_rows BOOLEAN) IS
     n NUMBER;
@@ -77,7 +89,7 @@ DECLARE
     v_stage := 'BCO recovery journal';
     require_ok(USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),'Use the BCO owner directly');
     v_version := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='INSTALLER' AND ITEM='261221-V3'!');
-    require_ok(v_version=1,'Older or incomplete installation. Stop and restore the approved baseline before a new install');
+    require_ok(v_version=1,'Unknown installer or incomplete setup. Run BCO 01 first');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1
       AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('SCOPE','INSTALLER','BEFORE')!')=2,
       'Wrong or incomplete BCO scope');
@@ -97,12 +109,15 @@ DECLARE
       require_ok(n=1,'Missing step '||v_steps(i));
       touched := v_ends(i);
     END LOOP;
+    v_carry := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY' AND ITEM='BCO'!');
+    require_ok(v_carry<=1,'Duplicate BCO carry-forward record');
+    IF v_carry=1 THEN touched:=v_tables.COUNT; END IF;
     v_added := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='ADDED'!');
     v_backups := scalar_count('SELECT (SELECT COUNT(*) FROM HTH261221_FB_CFG)+
       (SELECT COUNT(*) FROM HTH261221_FB_CZCFG)+(SELECT COUNT(*) FROM HTH261221_FB_TASK) FROM DUAL');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'!')=touched
-      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS')!')=v_added
-      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE='STEP'!')=v_backups
+      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS','CARRY')!')=v_added
+      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','CARRY')!')=v_backups
       AND scalar_count(q'!SELECT COUNT(*) FROM (SELECT DISTINCT ITEM,RID FROM HTH261221_FB_LOG
         WHERE REC_TYPE='ADDED' AND RID IS NOT NULL AND ITEM IN
         (SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'))!')=v_added,'Incomplete recovery inventory');
@@ -113,16 +128,17 @@ DECLARE
         AND NVL(o.DATA_OBJECT_ID,-1)=NVL(j.DATA_ID,-1) WHERE j.REC_TYPE='SHARED' AND j.ITEM=:t!'
         INTO n USING t;
       require_ok(n=1,'Missing, moved or replaced '||t);
-      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' THEN
+      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' AND v_last>=5 THEN
         check_settings;
       ELSIF p_check_rows THEN
         EXECUTE IMMEDIATE q'!SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG
-          WHERE REC_TYPE IN ('SHARED','BM_ACCESS') AND ITEM=:t!' INTO cutoff USING t;
+          WHERE REC_TYPE IN ('SHARED','BM_ACCESS','UI_FLAGS') AND ITEM=:t!' INTO cutoff USING t;
         EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
           ||'AND NOT EXISTS (SELECT 1 FROM '||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
           INTO n USING t,cutoff;
         require_ok(n=0,'Missing or modified release row in '||t);
         backup := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
+                         WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
                          WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
         IF backup IS NOT NULL THEN
           EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' j WHERE NOT EXISTS (SELECT 1 FROM '
@@ -132,6 +148,86 @@ DECLARE
         END IF;
       END IF;
     END LOOP;
+  END;
+
+  -- Split BCO releases before numbered V3 steps have one shared snapshot and no INSTALLER.
+  PROCEDURE resume_previous(p_install BOOLEAN) IS
+    phase VARCHAR2(30);
+    n NUMBER;
+    PROCEDURE check_snapshot(t VARCHAR2, b VARCHAR2, condition_sql VARCHAR2) IS
+    BEGIN
+      -- A mutable key must be either an addition or an original row with a saved value.
+      EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||t||' r WHERE ('||condition_sql||') AND '
+        ||'((SELECT COUNT(*) FROM '||b||' x WHERE x.RID=ROWIDTOCHAR(r.ROWID)) + '
+        ||'(SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
+        ||'AND j.RID=ROWIDTOCHAR(r.ROWID)))<>1' INTO n USING t;
+      require_ok(n=0,'Missing or ambiguous original snapshot for '||t);
+    END;
+    PROCEDURE identify IS
+    BEGIN
+      EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT';
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1
+        AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE'!')=1
+        AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='OWN_AUX'!')=4
+        AND scalar_count(q'!SELECT COUNT(DISTINCT j.ITEM) FROM HTH261221_FB_LOG j JOIN USER_OBJECTS o
+          ON j.OBJ_ID=o.OBJECT_ID AND j.ITEM=o.OBJECT_NAME AND o.OBJECT_TYPE='TABLE'
+          WHERE j.REC_TYPE='OWN_AUX' AND j.ITEM IN ('HTH261221_FB_LOG','HTH261221_FB_CFG',
+            'HTH261221_FB_CZCFG','HTH261221_FB_TASK')!')=4,
+        'Unrecognized or replaced BCO recovery tables');
+      EXECUTE IMMEDIATE q'!SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='RELEASE'!' INTO phase;
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE IS NULL OR REC_TYPE NOT IN ('SCOPE','RELEASE','OWN_AUX','SHARED','ADDED','UI_FLAGS')!')=0,
+        'Incomplete snapshot or unsupported release. Keep the original recovery records');
+      IF phase='HTH261221:DDL' THEN
+        require_ok(scalar_count('SELECT COUNT(*) FROM HTH261221_FB_LOG')=6
+          AND scalar_count('SELECT COUNT(*) FROM HTH261221_FB_CFG')=0
+          AND scalar_count('SELECT COUNT(*) FROM HTH261221_FB_CZCFG')=0
+          AND scalar_count('SELECT COUNT(*) FROM HTH261221_FB_TASK')=0,'Unfinished snapshot');
+      ELSE
+        require_ok(phase='HTH261221:APPLIED'
+          AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'!')=v_tables.COUNT
+          AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='UI_FLAGS'!')<=1
+          AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='UI_FLAGS'
+             AND ITEM<>'DIGX_CZ_FW_CONFIG_ALL_O'!')=0,'Unsupported release or missing inventory');
+        check_snapshot('DIGX_CM_TASK','HTH261221_FB_TASK',q'!r.ID IN ('CM_N_HAP_SETUP','CM_N_HAP_RESET')!');
+        check_snapshot('DIGX_FW_CONFIG_ALL_O','HTH261221_FB_CFG',q'!
+          (r.PROP_ID='TAB_CHANGE_TASK_CODES' AND r.PREFERENCE_NAME='DayOneConfig' AND r.DETERMINANT_VALUE='OBDX_BU')
+          OR (r.PROP_ID='CRM_ALLOWED_TASK_CODES' AND r.PREFERENCE_NAME='CRMConfiguration' AND r.DETERMINANT_VALUE='N')!');
+        check_snapshot('DIGX_CZ_FW_CONFIG_ALL_O','HTH261221_FB_CZCFG',q'!
+          r.PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST'
+          AND r.PREFERENCE_NAME='DayOneConfig' AND r.DETERMINANT_VALUE='OBDX_BU'!');
+      END IF;
+    END;
+    PROCEDURE carry_forward IS
+    BEGIN
+      identify;
+      IF phase='HTH261221:APPLIED' THEN
+        -- Keep all earlier additions and before-images. No step is declared complete here.
+        EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
+          SELECT 'CARRY','BCO',(SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='ADDED'),
+            (SELECT COUNT(*) FROM HTH261221_FB_CFG)+(SELECT COUNT(*) FROM HTH261221_FB_CZCFG)
+            +(SELECT COUNT(*) FROM HTH261221_FB_TASK) FROM DUAL!';
+        EXECUTE IMMEDIATE q'!UPDATE HTH261221_FB_LOG SET ITEM='HTH261221:DDL' WHERE REC_TYPE='RELEASE'!';
+      END IF;
+      EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM) VALUES('INSTALLER','261221-V3')!';
+      inspect_journal(TRUE);
+    END;
+  BEGIN
+    v_stage := 'verify previous split BCO release';
+    carry_forward;
+    IF p_install THEN
+      SELECT COUNT(*) INTO n FROM USER_TAB_COLUMNS WHERE TABLE_NAME='HTH261221_FB_CZCFG'
+        AND COLUMN_NAME IN ('INSTALLED_VALUE','INSTALLED_BY','INSTALLED_DATE');
+      IF n=0 THEN
+        -- Do not let Oracle DDL commit the conversion. Revalidate after adding nullable metadata.
+        ROLLBACK;
+        EXECUTE IMMEDIATE 'ALTER TABLE HTH261221_FB_CZCFG ADD '
+          ||'(INSTALLED_VALUE VARCHAR2(4000), INSTALLED_BY VARCHAR2(4000), INSTALLED_DATE TIMESTAMP(9))';
+        carry_forward;
+      ELSE
+        require_ok(n=3,'Incomplete settings backup definition');
+      END IF;
+    END IF;
   END;
 
   -- Oracle commits DDL independently. Only resume at a recorded boundary in this build.
@@ -209,7 +305,12 @@ BEGIN
     EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT';
     IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='DDL_BUILD'!')=0 THEN
       require_ok(v_objects=4,'Incomplete recovery tables. Preserve the current installation');
-      inspect_journal(TRUE);
+      IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='INSTALLER'!')=0 THEN
+        resume_previous(TRUE);
+        COMMIT;
+      ELSE
+        inspect_journal(TRUE);
+      END IF;
       require_ok(v_version=1,'Unverified installer. Preserve the journal');
       ROLLBACK;
       DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_DDL|ALREADY_APPLIED');
@@ -217,10 +318,7 @@ BEGIN
     END IF;
     verify_progress;
   END IF;
-  -- A previous run may have left business rows even if someone removed the journal.
-  SELECT COUNT(*) INTO v_count FROM DIGX_CM_TASK
-   WHERE ID IN ('PP_N_HTH_ENB','PP_N_HTH_EDT','PP_N_HTH_DIS');
-  require_ok(v_count=0,'Existing HTH onboarding tasks without a journal. Restore the approved baseline first');
+  -- Existing rows without a journal belong to the baseline and are never claimed as additions.
   v_stage := '01 create recovery tables';
   IF v_done<1 THEN
     EXECUTE IMMEDIATE q'!CREATE TABLE HTH261221_FB_LOG ROWDEPENDENCIES AS

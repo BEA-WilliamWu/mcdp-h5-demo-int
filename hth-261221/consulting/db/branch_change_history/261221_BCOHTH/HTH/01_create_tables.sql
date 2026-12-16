@@ -10,6 +10,7 @@ WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
   v_present NUMBER;
+  v_preserve NUMBER;
   c_build CONSTANT VARCHAR2(24) := 'e5a26829d1b83f6e426021aa';
   v_done NUMBER := 0;
   v_ok NUMBER;
@@ -100,6 +101,60 @@ DECLARE
     check_object(23,'DDL_INDEX','IX_HTH_API_PWD_CODE_OWN');
     check_object(24,'DDL_INDEX','UX_HTH_API_PWD_CODE_LIVE');
   END;
+  -- Verify the catalogue against the same definitions used for inserts.
+  -- SEED identifies owned rows. BASE_SEED identifies rows present without an ownership record.
+  PROCEDURE inspect_seeds(p_phase VARCHAR2, p_ready NUMBER, p_preserve OUT NUMBER) IS
+    rows_found NUMBER;
+    recorded NUMBER;
+    protected_count NUMBER;
+    saved_count NUMBER;
+  BEGIN
+    v_stage := 'API and URI recovery inventory';
+    EXECUTE IMMEDIATE 'LOCK TABLE HTH_API_MASTER, HTH_API_URI IN EXCLUSIVE MODE NOWAIT';
+    rows_found := scalar_count('SELECT (SELECT COUNT(*) FROM HTH_API_MASTER)
+                       +(SELECT COUNT(*) FROM HTH_API_URI) FROM DUAL');
+    require_ok(rows_found<=11 AND scalar_count(q'!SELECT COUNT(*) FROM (
+  SELECT ID FROM HTH_API_MASTER WHERE OBJECT_STATUS='A' AND (
+    (ID='HTH_API_ACCOUNT_ACTIVITY' AND API_CODE='ACCOUNT_ACTIVITY' AND API_NAME='Account Activity / Trans. Inquiry' AND DISPLAY_ORDER=10) OR
+    (ID='HTH_API_BALANCE_INQUIRY' AND API_CODE='BALANCE_INQUIRY' AND API_NAME='Account available Balance / Net Balance Inquiry' AND DISPLAY_ORDER=20) OR
+    (ID='HTH_API_DOWNLOAD_REPORT' AND API_CODE='DOWNLOAD_REPORT' AND API_NAME='Download Report' AND DISPLAY_ORDER=30) OR
+    (ID='HTH_API_LOCAL_PAYMENT' AND API_CODE='LOCAL_PAYMENT_INQUIRY' AND API_NAME='Local Payment Inquiry' AND DISPLAY_ORDER=40) OR
+    (ID='HTH_API_EXCHANGE_RATE' AND API_CODE='EXCHANGE_RATE_INQUIRY' AND API_NAME='Exchange rate Inquiry' AND DISPLAY_ORDER=50) OR
+    (ID='HTH_API_FX_TRANSACTION' AND API_CODE='FX_TRANSACTION_INQUIRY' AND API_NAME='FX Transaction Inquiry' AND DISPLAY_ORDER=60) OR
+    (ID='HTH_API_AUDIT_LOG' AND API_CODE='AUDIT_LOG' AND API_NAME='Audit Log' AND DISPLAY_ORDER=70))
+  UNION ALL SELECT ID FROM HTH_API_URI WHERE OBJECT_STATUS='A' AND (
+    (ID='55859ADBAD27D284E063525E810AEE6D' AND API_MASTER_ID='HTH_API_BALANCE_INQUIRY' AND API_URI='account/v1/balances/generic-enquiry' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9C0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_BALANCE_INQUIRY' AND API_URI='account/v1/balances/enquiry' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9D0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_AUDIT_LOG' AND API_URI='auditLog/v1/logs' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9E0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_EXCHANGE_RATE' AND API_URI='fx/v1/getFxRate' AND DISPLAY_ORDER=1)))!')=rows_found,
+      'Conflicting API or URI. No catalogue entries have been overwritten');
+    EXECUTE IMMEDIATE q'!SELECT COUNT(*),COUNT(CASE WHEN REC_TYPE='BASE_SEED' THEN 1 END)
+       FROM HTH261221_OBJ_LOG WHERE REC_TYPE IN ('SEED','BASE_SEED')!' INTO recorded,protected_count;
+    EXECUTE IMMEDIATE q'!SELECT MAX(OBJ_ID) FROM HTH261221_OBJ_LOG
+       WHERE REC_TYPE='STEP' AND ITEM='TABLES_READY'!' INTO saved_count;
+    require_ok(p_ready IN (0,1) AND NVL(saved_count,0)=protected_count,
+      'Inconsistent catalogue baseline');
+    require_ok(recorded=scalar_count(q'!SELECT COUNT(*) FROM (
+        SELECT DISTINCT j.ITEM,j.RID FROM HTH261221_OBJ_LOG j
+          JOIN HTH_API_MASTER t ON j.RID=ROWIDTOCHAR(t.ROWID)
+          WHERE j.REC_TYPE IN ('SEED','BASE_SEED') AND j.ITEM='HTH_API_MASTER'
+        UNION ALL
+        SELECT DISTINCT j.ITEM,j.RID FROM HTH261221_OBJ_LOG j
+          JOIN HTH_API_URI t ON j.RID=ROWIDTOCHAR(t.ROWID)
+          WHERE j.REC_TYPE IN ('SEED','BASE_SEED') AND j.ITEM='HTH_API_URI')!'),
+      'Duplicate, missing or replaced catalogue row');
+    IF p_phase='HTH261221:DDL' AND recorded=0 AND saved_count IS NULL THEN
+      -- A previous run committed matching rows before recording their origin.
+      -- Preserve those rows and the original table set on recovery.
+      p_preserve := rows_found;
+    ELSE
+      require_ok(recorded=rows_found,'Unrecorded API or URI change');
+      p_preserve := protected_count;
+    END IF;
+    IF p_phase='HTH261221:APPLIED' AND p_ready=1 THEN
+      require_ok(rows_found=11,'Incomplete applied catalogue');
+    END IF;
+  END;
   PROCEDURE verify_catalogue(p_phase VARCHAR2) IS
   BEGIN
     v_stage := 'HTH table identities and catalogue';
@@ -166,6 +221,89 @@ FROM DUAL!' INTO v_ok USING p_phase;
     ) AND STATUS='VALID';
     require_ok(v_count=10,'Missing or unusable HTH indexes');
   END;
+  -- The old split scripts recorded table IDs individually but had no TABLES_READY marker.
+  -- Rebuild a checkpoint only for an uninterrupted, verifiable prefix of that inventory.
+  PROCEDURE resume_previous IS
+    prior_step NUMBER := 1;
+    table_total NUMBER := 0;
+    gap BOOLEAN := FALSE;
+    PROCEDURE previous_object(t VARCHAR2, parent_table VARCHAR2 DEFAULT NULL,
+                              uniqueness_in VARCHAR2 DEFAULT NULL) IS
+      n NUMBER;
+    BEGIN
+      SELECT COUNT(*) INTO n FROM USER_OBJECTS WHERE OBJECT_NAME=t;
+      IF n=0 THEN gap:=TRUE; RETURN; END IF;
+      require_ok(n=1 AND NOT gap,'Ambiguous or out-of-order earlier object '||t);
+      IF parent_table IS NULL THEN
+        EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG j JOIN USER_OBJECTS o
+          ON j.ITEM=o.OBJECT_NAME AND j.OBJ_ID=o.OBJECT_ID AND o.OBJECT_TYPE='TABLE'
+          WHERE j.REC_TYPE='OWN_HTH' AND j.ITEM=:t AND o.STATUS='VALID'!' INTO n USING t;
+        require_ok(n=1,'Unverified earlier table '||t);
+        table_total:=table_total+1;
+      ELSE
+        EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_OBJ_LOG(REC_TYPE,ITEM,OBJ_ID)
+          SELECT 'DDL_INDEX',o.OBJECT_NAME,o.OBJECT_ID FROM USER_OBJECTS o
+            JOIN USER_INDEXES i ON i.INDEX_NAME=o.OBJECT_NAME AND i.TABLE_OWNER=USER
+          WHERE o.OBJECT_TYPE='INDEX' AND o.OBJECT_NAME=:t AND i.TABLE_NAME=:tbl
+            AND i.UNIQUENESS=:uni AND i.STATUS='VALID'!' USING t,parent_table,uniqueness_in;
+        require_ok(SQL%ROWCOUNT=1,'Invalid earlier index '||t);
+      END IF;
+      prior_step:=prior_step+1;
+    END;
+  BEGIN
+    v_stage := 'verify previous split HTH release';
+    require_ok(v_phase IN ('HTH261221:DDL','HTH261221:APPLIED') AND
+      scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG WHERE REC_TYPE NOT IN
+        ('RELEASE','OWN_LOG','OWN_HTH','SEED') OR REC_TYPE IS NULL!')=0,
+      'Unsupported HTH journal. Keep the original recovery records');
+    previous_object('HTH_API_MASTER');
+    previous_object('HTH_API_URI');
+    previous_object('HTH_MANAGEMENT');
+    previous_object('HTH_UAM_CLIENT_REGISTRY');
+    previous_object('HTH_MANAGEMENT_API');
+    previous_object('HTH_MANAGEMENT_REQUEST');
+    previous_object('HTH_MANAGEMENT_REQUEST_API');
+    previous_object('HTH_CERTIFICATE');
+    previous_object('IDX_HTH_CERTIFICATE_PARTY','HTH_CERTIFICATE','NONUNIQUE');
+    previous_object('HTH_CERTIFICATE_REQUEST');
+    previous_object('IDX_HTH_CERTIFICATE_REQ_TXN','HTH_CERTIFICATE_REQUEST','NONUNIQUE');
+    previous_object('IDX_HTH_CERTIFICATE_REQ_PARTY','HTH_CERTIFICATE_REQUEST','NONUNIQUE');
+    previous_object('HTH_USER_PROFILE');
+    previous_object('HTH_USER_ACCESS_ACCOUNT');
+    previous_object('IX_HTH_UAA_ACCOUNT_NO','HTH_USER_ACCESS_ACCOUNT','NONUNIQUE');
+    previous_object('IX_HTH_UAA_ACCOUNT_FMT','HTH_USER_ACCESS_ACCOUNT','NONUNIQUE');
+    previous_object('IX_HTH_UAA_CONTEXT','HTH_USER_ACCESS_ACCOUNT','NONUNIQUE');
+    previous_object('HTH_USER_ACCESS_ACCOUNT_API');
+    previous_object('IX_HTH_UAAA_API','HTH_USER_ACCESS_ACCOUNT_API','NONUNIQUE');
+    previous_object('HTH_API_PASSWORD_CODE');
+    previous_object('IX_HTH_API_PWD_CODE_TXN','HTH_API_PASSWORD_CODE','NONUNIQUE');
+    previous_object('IX_HTH_API_PWD_CODE_OWN','HTH_API_PASSWORD_CODE','NONUNIQUE');
+    previous_object('UX_HTH_API_PWD_CODE_LIVE','HTH_API_PASSWORD_CODE','UNIQUE');
+    require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG
+      WHERE REC_TYPE='OWN_HTH'!')=table_total,'Missing or replaced previous HTH object');
+    IF prior_step<24 THEN
+      require_ok(v_phase='HTH261221:DDL','Incomplete previously applied HTH tables');
+      EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_OBJ_LOG(REC_TYPE,ITEM,OBJ_ID)
+        VALUES ('DDL_BUILD',:stamp,:checkpoint)!' USING c_build,prior_step;
+      verify_progress;
+      COMMIT;
+      RETURN;
+    END IF;
+    verify_objects;
+    inspect_seeds(v_phase,0,v_preserve);
+    EXECUTE IMMEDIATE q'!DELETE FROM HTH261221_OBJ_LOG WHERE REC_TYPE='DDL_INDEX'!';
+    EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_OBJ_LOG(REC_TYPE,ITEM)
+      VALUES ('STEP','TABLES_READY')!';
+    -- The old finalizer could mark a partial catalogue APPLIED after a failed statement.
+    IF v_phase='HTH261221:APPLIED' AND
+        scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG WHERE REC_TYPE='SEED'!')<11 THEN
+      EXECUTE IMMEDIATE q'!UPDATE HTH261221_OBJ_LOG SET ITEM='HTH261221:DDL'
+        WHERE REC_TYPE='RELEASE'!';
+      v_phase := 'HTH261221:DDL';
+    END IF;
+    COMMIT;
+    v_done:=24;
+  END;
 BEGIN
   IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA')<>SYS_CONTEXT('USERENV','SESSION_USER')
      OR USER IN ('SYS','SYSTEM') THEN
@@ -186,21 +324,19 @@ BEGIN
     EXECUTE IMMEDIATE q'!SELECT ITEM FROM HTH261221_OBJ_LOG WHERE REC_TYPE='RELEASE'!' INTO v_phase;
     IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG WHERE REC_TYPE='DDL_BUILD'!')>0 THEN
       verify_progress;
-    ELSE
+    ELSIF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG WHERE REC_TYPE='STEP'!')=0 THEN
+      resume_previous;
+    END IF;
+    IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG WHERE REC_TYPE='DDL_BUILD'!')=0 THEN
+      EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_OBJ_LOG IN EXCLUSIVE MODE NOWAIT';
+      require_ok(v_phase IN ('HTH261221:DDL','HTH261221:APPLIED') AND
+        scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG
+          WHERE REC_TYPE='STEP' AND ITEM='TABLES_READY'!')=1,
+        'Unexpected HTH installation phase');
+      verify_objects;
+      inspect_seeds(v_phase,1,v_preserve);
       IF v_phase='HTH261221:APPLIED' THEN
         verify_catalogue(v_phase);
-        require_ok(scalar_count(q'!SELECT COUNT(DISTINCT j.RID) FROM HTH261221_OBJ_LOG j
-          JOIN HTH_API_MASTER a ON j.RID=ROWIDTOCHAR(a.ROWID)
-          WHERE j.REC_TYPE='SEED' AND j.ITEM='HTH_API_MASTER'!')=7 AND
-          scalar_count(q'!SELECT COUNT(DISTINCT j.RID) FROM HTH261221_OBJ_LOG j
-          JOIN HTH_API_URI a ON j.RID=ROWIDTOCHAR(a.ROWID)
-          WHERE j.REC_TYPE='SEED' AND j.ITEM='HTH_API_URI'!')=4,'Seed row identity changed');
-      ELSE
-        require_ok(v_phase='HTH261221:DDL' AND
-          scalar_count(q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG
-            WHERE REC_TYPE='STEP' AND ITEM='TABLES_READY'!')=1,
-          'Interrupted or unverified HTH DDL. Retain the recovery journal');
-        verify_objects;
       END IF;
       ROLLBACK;
       DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_DDL|ALREADY_APPLIED');

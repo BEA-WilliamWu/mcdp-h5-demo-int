@@ -8,9 +8,9 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
-| Numbered SQL templates, recovery scripts and optional policy grants | `d4a0b4b3` |
+| Numbered SQL templates, recovery scripts and optional policy grants | `1184c3b6` |
 
-This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 365 files under `consulting/`.
+This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 366 files under `consulting/`.
 
 The H2H changes include the HTH transaction helper, approval and activity lists, dashboard counts, user review pages and localized quick links. Existing Inquiry remains in the baseline. HTH batch jobs ship separately.
 
@@ -39,8 +39,8 @@ Use SQL*Plus. To repeat the installation, use the same prepared files and start 
 
 [Download the encrypted UATC package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z). Release Engineering extracts it with 7-Zip using the separately supplied password. Follow the enclosed English execution instructions. The direct SQL files require no parameter entry. Verify the UATC connection before execution. This package contains temporary DSP values for UATC regression testing only.
 
-The 15 December partial installation needs its original recovery procedure before a fresh run. The new fallback handles only the matching V3 BCO journal.
+For the earlier split BCO installation, keep all original database records. The new batch validates ownership and saved values, keeps matching rows and completes missing entries. Both modules support a retry from 01. An incompatible journal, a changed recorded object or a conflicting row stops execution. See [approved recovery](DBA-Runbook.md#approved-recovery-across-both-modules) for the order, including the optional BCO private synonym reversal.
 
 Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
-Archive SHA-256 is `122882a4fbecf7c1de1a07fe668f26fa8bc3d8e45b0c120e8430abf208c78322`.
+Archive SHA-256 is `c11f296b079c951c2a0da77fe3025df54f57c942debd3b3fcdb19b070f1ef2be`.

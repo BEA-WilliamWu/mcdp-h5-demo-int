@@ -1,3 +1,7 @@
+SET DEFINE OFF
+SET SQLBLANKLINES ON
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 -- Optional, read only. Release Engineering may enter two approved BM user names in a private copy.
 -- Blank names return no candidates. A policy applies to all users sharing it.
 -- Review every candidate with the access owner. This query never chooses or changes a policy.

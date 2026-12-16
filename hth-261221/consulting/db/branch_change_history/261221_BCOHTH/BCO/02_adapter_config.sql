@@ -36,6 +36,7 @@ DECLARE
   v_objects NUMBER;
   v_version NUMBER;
   v_last NUMBER := 1;
+  v_carry NUMBER := 0;
   v_added NUMBER := 0;
   v_backups NUMBER := 0;
   -- Oracle can advance the whole block SCN when a UI switch changes. Compare the three
@@ -43,6 +44,7 @@ DECLARE
 
   TYPE flags IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
   v_cert_exists flags;
+
 
   PROCEDURE require_ok(p_ok BOOLEAN, p_message VARCHAR2) IS
   BEGIN
@@ -74,6 +76,17 @@ DECLARE
           AND PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
             'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')!')=3,
       'Changed or missing DayOneConfig rows');
+    IF v_carry=1 THEN
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_CZCFG b
+        WHERE b.PROP_ID NOT IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
+          'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')
+          AND NOT EXISTS (SELECT 1 FROM DIGX_CZ_FW_CONFIG_ALL_O c WHERE c.ROWID=CHARTOROWID(b.RID)
+            AND c.PROP_ID=b.PROP_ID AND c.PREFERENCE_NAME=b.PREFERENCE_NAME
+            AND c.DETERMINANT_VALUE=b.DETERMINANT_VALUE AND DECODE(c.PROP_VALUE,b.INSTALLED_VALUE,1,0)=1
+            AND DECODE(c.LAST_UPDATED_BY,b.INSTALLED_BY,1,0)=1
+            AND DECODE(c.LAST_UPDATED_DATE,b.INSTALLED_DATE,1,0)=1)!')=0,
+        'Changed earlier configuration row');
+    END IF;
   END;
   PROCEDURE inspect_journal(p_check_rows BOOLEAN) IS
     n NUMBER;
@@ -85,7 +98,7 @@ DECLARE
     v_stage := 'BCO recovery journal';
     require_ok(USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),'Use the BCO owner directly');
     v_version := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='INSTALLER' AND ITEM='261221-V3'!');
-    require_ok(v_version=1,'Older or incomplete installation. Stop and restore the approved baseline before a new install');
+    require_ok(v_version=1,'Unknown installer or incomplete setup. Run BCO 01 first');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1
       AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('SCOPE','INSTALLER','BEFORE')!')=2,
       'Wrong or incomplete BCO scope');
@@ -105,12 +118,15 @@ DECLARE
       require_ok(n=1,'Missing step '||v_steps(i));
       touched := v_ends(i);
     END LOOP;
+    v_carry := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY' AND ITEM='BCO'!');
+    require_ok(v_carry<=1,'Duplicate BCO carry-forward record');
+    IF v_carry=1 THEN touched:=v_tables.COUNT; END IF;
     v_added := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='ADDED'!');
     v_backups := scalar_count('SELECT (SELECT COUNT(*) FROM HTH261221_FB_CFG)+
       (SELECT COUNT(*) FROM HTH261221_FB_CZCFG)+(SELECT COUNT(*) FROM HTH261221_FB_TASK) FROM DUAL');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'!')=touched
-      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS')!')=v_added
-      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE='STEP'!')=v_backups
+      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS','CARRY')!')=v_added
+      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','CARRY')!')=v_backups
       AND scalar_count(q'!SELECT COUNT(*) FROM (SELECT DISTINCT ITEM,RID FROM HTH261221_FB_LOG
         WHERE REC_TYPE='ADDED' AND RID IS NOT NULL AND ITEM IN
         (SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'))!')=v_added,'Incomplete recovery inventory');
@@ -121,16 +137,17 @@ DECLARE
         AND NVL(o.DATA_OBJECT_ID,-1)=NVL(j.DATA_ID,-1) WHERE j.REC_TYPE='SHARED' AND j.ITEM=:t!'
         INTO n USING t;
       require_ok(n=1,'Missing, moved or replaced '||t);
-      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' THEN
+      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' AND v_last>=5 THEN
         check_settings;
       ELSIF p_check_rows THEN
         EXECUTE IMMEDIATE q'!SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG
-          WHERE REC_TYPE IN ('SHARED','BM_ACCESS') AND ITEM=:t!' INTO cutoff USING t;
+          WHERE REC_TYPE IN ('SHARED','BM_ACCESS','UI_FLAGS') AND ITEM=:t!' INTO cutoff USING t;
         EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
           ||'AND NOT EXISTS (SELECT 1 FROM '||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
           INTO n USING t,cutoff;
         require_ok(n=0,'Missing or modified release row in '||t);
         backup := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
+                         WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
                          WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
         IF backup IS NOT NULL THEN
           EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' j WHERE NOT EXISTS (SELECT 1 FROM '
@@ -332,6 +349,9 @@ DECLARE
 
 BEGIN
   LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
+  IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY'!')>0 THEN
+    LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   inspect_journal(TRUE);
   require_ok(v_last>=1,'Run BCO files in numerical order from 01');
   validate_inputs;
@@ -344,7 +364,9 @@ BEGIN
 
   -- Record only this file's changes, in the same transaction as its completion marker.
   v_stage := '02_adapter_config snapshot';
-  LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
+  IF v_carry=0 THEN
+    LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   FOR i IN 1..1 LOOP
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''BEFORE'', :t, ROWIDTOCHAR(ROWID) FROM '||v_tables(i) USING v_tables(i);
@@ -429,11 +451,17 @@ BEGIN
   v_stage := '02_adapter_config verification';
   check_adapters(TRUE);
   FOR i IN 1..1 LOOP
-    INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
-      SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
-      FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
-      WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
-        AND t.TABLE_NAME=v_tables(i);
+    IF v_carry=1 THEN
+      UPDATE HTH261221_FB_LOG j SET DATA_ID=(SELECT o.DATA_OBJECT_ID FROM USER_OBJECTS o
+          WHERE o.OBJECT_ID=j.OBJ_ID AND o.OBJECT_TYPE='TABLE' AND o.OBJECT_NAME=j.ITEM)
+        WHERE j.REC_TYPE='SHARED' AND j.ITEM=v_tables(i);
+    ELSE
+      INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
+        SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
+        FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
+        WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
+          AND t.TABLE_NAME=v_tables(i);
+    END IF;
     require_ok(SQL%ROWCOUNT=1,'Unexpected table '||v_tables(i));
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''ADDED'', :t, ROWIDTOCHAR(s.ROWID) FROM '||v_tables(i)||' s '

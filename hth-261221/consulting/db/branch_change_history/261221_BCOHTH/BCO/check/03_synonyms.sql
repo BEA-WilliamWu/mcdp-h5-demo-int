@@ -1,3 +1,7 @@
+SET DEFINE OFF
+SET SQLBLANKLINES ON
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 -- Read only. Use the BCO application login. This query also works before synonyms exist.
 -- Compare TARGET_OWNER with BEA_HTHUAT in UATC or HTH_BEA in production.
 -- Run the optional creation file under BCO/synonyms for the correct environment only.

@@ -29,6 +29,7 @@ DECLARE
   v_objects NUMBER;
   v_version NUMBER;
   v_last NUMBER := 1;
+  v_carry NUMBER := 0;
   v_added NUMBER := 0;
   v_backups NUMBER := 0;
   -- Oracle can advance the whole block SCN when a UI switch changes. Compare the three
@@ -36,6 +37,7 @@ DECLARE
 
   TYPE flags IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
   v_cert_exists flags;
+
 
   PROCEDURE require_ok(p_ok BOOLEAN, p_message VARCHAR2) IS
   BEGIN
@@ -67,6 +69,17 @@ DECLARE
           AND PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
             'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')!')=3,
       'Changed or missing DayOneConfig rows');
+    IF v_carry=1 THEN
+      require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_CZCFG b
+        WHERE b.PROP_ID NOT IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING',
+          'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST')
+          AND NOT EXISTS (SELECT 1 FROM DIGX_CZ_FW_CONFIG_ALL_O c WHERE c.ROWID=CHARTOROWID(b.RID)
+            AND c.PROP_ID=b.PROP_ID AND c.PREFERENCE_NAME=b.PREFERENCE_NAME
+            AND c.DETERMINANT_VALUE=b.DETERMINANT_VALUE AND DECODE(c.PROP_VALUE,b.INSTALLED_VALUE,1,0)=1
+            AND DECODE(c.LAST_UPDATED_BY,b.INSTALLED_BY,1,0)=1
+            AND DECODE(c.LAST_UPDATED_DATE,b.INSTALLED_DATE,1,0)=1)!')=0,
+        'Changed earlier configuration row');
+    END IF;
   END;
   PROCEDURE inspect_journal(p_check_rows BOOLEAN) IS
     n NUMBER;
@@ -78,7 +91,7 @@ DECLARE
     v_stage := 'BCO recovery journal';
     require_ok(USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),'Use the BCO owner directly');
     v_version := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='INSTALLER' AND ITEM='261221-V3'!');
-    require_ok(v_version=1,'Older or incomplete installation. Stop and restore the approved baseline before a new install');
+    require_ok(v_version=1,'Unknown installer or incomplete setup. Run BCO 01 first');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1
       AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('SCOPE','INSTALLER','BEFORE')!')=2,
       'Wrong or incomplete BCO scope');
@@ -98,12 +111,15 @@ DECLARE
       require_ok(n=1,'Missing step '||v_steps(i));
       touched := v_ends(i);
     END LOOP;
+    v_carry := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY' AND ITEM='BCO'!');
+    require_ok(v_carry<=1,'Duplicate BCO carry-forward record');
+    IF v_carry=1 THEN touched:=v_tables.COUNT; END IF;
     v_added := scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='ADDED'!');
     v_backups := scalar_count('SELECT (SELECT COUNT(*) FROM HTH261221_FB_CFG)+
       (SELECT COUNT(*) FROM HTH261221_FB_CZCFG)+(SELECT COUNT(*) FROM HTH261221_FB_TASK) FROM DUAL');
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'!')=touched
-      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS')!')=v_added
-      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE='STEP'!')=v_backups
+      AND scalar_count(q'!SELECT NVL(SUM(OBJ_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','BM_ACCESS','CARRY')!')=v_added
+      AND scalar_count(q'!SELECT NVL(SUM(DATA_ID),0) FROM HTH261221_FB_LOG WHERE REC_TYPE IN ('STEP','CARRY')!')=v_backups
       AND scalar_count(q'!SELECT COUNT(*) FROM (SELECT DISTINCT ITEM,RID FROM HTH261221_FB_LOG
         WHERE REC_TYPE='ADDED' AND RID IS NOT NULL AND ITEM IN
         (SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'))!')=v_added,'Incomplete recovery inventory');
@@ -114,16 +130,17 @@ DECLARE
         AND NVL(o.DATA_OBJECT_ID,-1)=NVL(j.DATA_ID,-1) WHERE j.REC_TYPE='SHARED' AND j.ITEM=:t!'
         INTO n USING t;
       require_ok(n=1,'Missing, moved or replaced '||t);
-      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' THEN
+      IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' AND v_last>=5 THEN
         check_settings;
       ELSIF p_check_rows THEN
         EXECUTE IMMEDIATE q'!SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG
-          WHERE REC_TYPE IN ('SHARED','BM_ACCESS') AND ITEM=:t!' INTO cutoff USING t;
+          WHERE REC_TYPE IN ('SHARED','BM_ACCESS','UI_FLAGS') AND ITEM=:t!' INTO cutoff USING t;
         EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
           ||'AND NOT EXISTS (SELECT 1 FROM '||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
           INTO n USING t,cutoff;
         require_ok(n=0,'Missing or modified release row in '||t);
         backup := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
+                         WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
                          WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
         IF backup IS NOT NULL THEN
           EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' j WHERE NOT EXISTS (SELECT 1 FROM '
@@ -182,8 +199,255 @@ DECLARE
       'UAT_N_HAP_RVL','CM_N_HAP_SETUP','CM_N_HAP_RESET','MT_N_CUS_HTH','MT_N_UUS_HTH','MT_N_RUS_HTH');
     require_ok(v_total=15 AND v_matched=15,'Missing or duplicate HTH task');
   END;
+  PROCEDURE put_1_az_resource(
+      p_ID DIGX_AZ_RESOURCE.ID%TYPE,
+      p_DISPLAY_NAME DIGX_AZ_RESOURCE.DISPLAY_NAME%TYPE,
+      p_DESCRIPTION DIGX_AZ_RESOURCE.DESCRIPTION%TYPE,
+      p_RESOURCE_TYPE DIGX_AZ_RESOURCE.RESOURCE_TYPE%TYPE,
+      p_ACTION_TYPE DIGX_AZ_RESOURCE.ACTION_TYPE%TYPE,
+      p_IS_DEFAULT DIGX_AZ_RESOURCE.IS_DEFAULT%TYPE,
+      p_CREATED_BY DIGX_AZ_RESOURCE.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_AZ_RESOURCE.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_AZ_RESOURCE.LAST_UPDATED_BY%TYPE,
+      p_ENTITY_STATUS DIGX_AZ_RESOURCE.ENTITY_STATUS%TYPE,
+      p_LAST_UPDATE_DATE DIGX_AZ_RESOURCE.LAST_UPDATE_DATE%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_AZ_RESOURCE.OBJECT_VERSION_NUMBER%TYPE) IS
+    r DIGX_AZ_RESOURCE%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_RESOURCE t
+       WHERE (t.ID=p_ID OR (t.ID IS NULL AND p_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_RESOURCE (ID,DISPLAY_NAME,DESCRIPTION,RESOURCE_TYPE,ACTION_TYPE,IS_DEFAULT,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,ENTITY_STATUS,LAST_UPDATE_DATE,OBJECT_VERSION_NUMBER)
+          VALUES (p_ID,p_DISPLAY_NAME,p_DESCRIPTION,p_RESOURCE_TYPE,p_ACTION_TYPE,p_IS_DEFAULT,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_ENTITY_STATUS,p_LAST_UPDATE_DATE,p_OBJECT_VERSION_NUMBER);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_RESOURCE business key');
+    END;
+    require_ok(((r.DISPLAY_NAME=p_DISPLAY_NAME) OR (r.DISPLAY_NAME IS NULL AND p_DISPLAY_NAME IS NULL))
+      AND ((r.DESCRIPTION=p_DESCRIPTION) OR (r.DESCRIPTION IS NULL AND p_DESCRIPTION IS NULL))
+      AND ((r.RESOURCE_TYPE=p_RESOURCE_TYPE) OR (r.RESOURCE_TYPE IS NULL AND p_RESOURCE_TYPE IS NULL))
+      AND ((r.ACTION_TYPE=p_ACTION_TYPE) OR (r.ACTION_TYPE IS NULL AND p_ACTION_TYPE IS NULL))
+      AND ((r.IS_DEFAULT=p_IS_DEFAULT) OR (r.IS_DEFAULT IS NULL AND p_IS_DEFAULT IS NULL))
+      AND ((r.ENTITY_STATUS=p_ENTITY_STATUS) OR (r.ENTITY_STATUS IS NULL AND p_ENTITY_STATUS IS NULL)),
+      'Conflicting existing DIGX_AZ_RESOURCE row');
+  END;
+  PROCEDURE put_2_az_resource(
+      p_ID DIGX_AZ_RESOURCE.ID%TYPE,
+      p_DISPLAY_NAME DIGX_AZ_RESOURCE.DISPLAY_NAME%TYPE,
+      p_DESCRIPTION DIGX_AZ_RESOURCE.DESCRIPTION%TYPE,
+      p_RESOURCE_TYPE DIGX_AZ_RESOURCE.RESOURCE_TYPE%TYPE,
+      p_ACTION_TYPE DIGX_AZ_RESOURCE.ACTION_TYPE%TYPE,
+      p_CREATED_BY DIGX_AZ_RESOURCE.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_AZ_RESOURCE.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_AZ_RESOURCE.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATE_DATE DIGX_AZ_RESOURCE.LAST_UPDATE_DATE%TYPE,
+      p_ENTITY_STATUS DIGX_AZ_RESOURCE.ENTITY_STATUS%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_AZ_RESOURCE.OBJECT_VERSION_NUMBER%TYPE) IS
+    r DIGX_AZ_RESOURCE%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_RESOURCE t
+       WHERE (t.ID=p_ID OR (t.ID IS NULL AND p_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_RESOURCE (ID,DISPLAY_NAME,DESCRIPTION,RESOURCE_TYPE,ACTION_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATE_DATE,ENTITY_STATUS,OBJECT_VERSION_NUMBER)
+          VALUES (p_ID,p_DISPLAY_NAME,p_DESCRIPTION,p_RESOURCE_TYPE,p_ACTION_TYPE,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATE_DATE,p_ENTITY_STATUS,p_OBJECT_VERSION_NUMBER);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_RESOURCE business key');
+    END;
+    require_ok(((r.DISPLAY_NAME=p_DISPLAY_NAME) OR (r.DISPLAY_NAME IS NULL AND p_DISPLAY_NAME IS NULL))
+      AND ((r.DESCRIPTION=p_DESCRIPTION) OR (r.DESCRIPTION IS NULL AND p_DESCRIPTION IS NULL))
+      AND ((r.RESOURCE_TYPE=p_RESOURCE_TYPE) OR (r.RESOURCE_TYPE IS NULL AND p_RESOURCE_TYPE IS NULL))
+      AND ((r.ACTION_TYPE=p_ACTION_TYPE) OR (r.ACTION_TYPE IS NULL AND p_ACTION_TYPE IS NULL))
+      AND ((r.ENTITY_STATUS=p_ENTITY_STATUS) OR (r.ENTITY_STATUS IS NULL AND p_ENTITY_STATUS IS NULL)),
+      'Conflicting existing DIGX_AZ_RESOURCE row');
+  END;
+  PROCEDURE put_3_az_entitlement(
+      p_ID DIGX_AZ_ENTITLEMENT.ID%TYPE,
+      p_NAME DIGX_AZ_ENTITLEMENT.NAME%TYPE,
+      p_DISPLAY_NAME DIGX_AZ_ENTITLEMENT.DISPLAY_NAME%TYPE,
+      p_DESCRIPTION DIGX_AZ_ENTITLEMENT.DESCRIPTION%TYPE,
+      p_CREATED_BY DIGX_AZ_ENTITLEMENT.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_AZ_ENTITLEMENT.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_AZ_ENTITLEMENT.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATE_DATE DIGX_AZ_ENTITLEMENT.LAST_UPDATE_DATE%TYPE,
+      p_ENTITY_STATUS DIGX_AZ_ENTITLEMENT.ENTITY_STATUS%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_AZ_ENTITLEMENT.OBJECT_VERSION_NUMBER%TYPE) IS
+    r DIGX_AZ_ENTITLEMENT%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_ENTITLEMENT t
+       WHERE (t.ID=p_ID OR (t.ID IS NULL AND p_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_ENTITLEMENT (ID,NAME,DISPLAY_NAME,DESCRIPTION,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATE_DATE,ENTITY_STATUS,OBJECT_VERSION_NUMBER)
+          VALUES (p_ID,p_NAME,p_DISPLAY_NAME,p_DESCRIPTION,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATE_DATE,p_ENTITY_STATUS,p_OBJECT_VERSION_NUMBER);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_ENTITLEMENT business key');
+    END;
+    require_ok(((r.NAME=p_NAME) OR (r.NAME IS NULL AND p_NAME IS NULL))
+      AND ((r.DISPLAY_NAME=p_DISPLAY_NAME) OR (r.DISPLAY_NAME IS NULL AND p_DISPLAY_NAME IS NULL))
+      AND ((r.DESCRIPTION=p_DESCRIPTION) OR (r.DESCRIPTION IS NULL AND p_DESCRIPTION IS NULL))
+      AND ((r.ENTITY_STATUS=p_ENTITY_STATUS) OR (r.ENTITY_STATUS IS NULL AND p_ENTITY_STATUS IS NULL)),
+      'Conflicting existing DIGX_AZ_ENTITLEMENT row');
+  END;
+  PROCEDURE put_4_az_resource_action(
+      p_ID DIGX_AZ_RESOURCE_ACTION.ID%TYPE,
+      p_ACTION_TYPE DIGX_AZ_RESOURCE_ACTION.ACTION_TYPE%TYPE,
+      p_RESOURCE_ID DIGX_AZ_RESOURCE_ACTION.RESOURCE_ID%TYPE,
+      p_ENTITLEMENT_ID DIGX_AZ_RESOURCE_ACTION.ENTITLEMENT_ID%TYPE) IS
+    r DIGX_AZ_RESOURCE_ACTION%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_RESOURCE_ACTION t
+       WHERE (t.ID=p_ID OR (t.ID IS NULL AND p_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID,ACTION_TYPE,RESOURCE_ID,ENTITLEMENT_ID)
+          VALUES (p_ID,p_ACTION_TYPE,p_RESOURCE_ID,p_ENTITLEMENT_ID);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_RESOURCE_ACTION business key');
+    END;
+    require_ok(((r.ACTION_TYPE=p_ACTION_TYPE) OR (r.ACTION_TYPE IS NULL AND p_ACTION_TYPE IS NULL))
+      AND ((r.RESOURCE_ID=p_RESOURCE_ID) OR (r.RESOURCE_ID IS NULL AND p_RESOURCE_ID IS NULL))
+      AND ((r.ENTITLEMENT_ID=p_ENTITLEMENT_ID) OR (r.ENTITLEMENT_ID IS NULL AND p_ENTITLEMENT_ID IS NULL)),
+      'Conflicting existing DIGX_AZ_RESOURCE_ACTION row');
+  END;
+  PROCEDURE put_5_az_entgroup_ent_mappi(
+      p_ENT_GROUP_ID DIGX_AZ_ENTGROUP_ENT_MAPPING.ENT_GROUP_ID%TYPE,
+      p_ENTITLEMENT_ID DIGX_AZ_ENTGROUP_ENT_MAPPING.ENTITLEMENT_ID%TYPE) IS
+    r DIGX_AZ_ENTGROUP_ENT_MAPPING%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_ENTGROUP_ENT_MAPPING t
+       WHERE (t.ENT_GROUP_ID=p_ENT_GROUP_ID OR (t.ENT_GROUP_ID IS NULL AND p_ENT_GROUP_ID IS NULL))
+        AND (t.ENTITLEMENT_ID=p_ENTITLEMENT_ID OR (t.ENTITLEMENT_ID IS NULL AND p_ENTITLEMENT_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID,ENTITLEMENT_ID)
+          VALUES (p_ENT_GROUP_ID,p_ENTITLEMENT_ID);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_ENTGROUP_ENT_MAPPING business key');
+    END;
+  END;
+  PROCEDURE put_6_cm_task(
+      p_ID DIGX_CM_TASK.ID%TYPE,
+      p_NAME DIGX_CM_TASK.NAME%TYPE,
+      p_PARENT_ID DIGX_CM_TASK.PARENT_ID%TYPE,
+      p_EXECUTABLE DIGX_CM_TASK.EXECUTABLE%TYPE,
+      p_TASK_TYPE DIGX_CM_TASK.TASK_TYPE%TYPE,
+      p_MODULE_TYPE DIGX_CM_TASK.MODULE_TYPE%TYPE,
+      p_CREATED_BY DIGX_CM_TASK.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_CM_TASK.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_CM_TASK.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATED_DATE DIGX_CM_TASK.LAST_UPDATED_DATE%TYPE,
+      p_OBJECT_STATUS DIGX_CM_TASK.OBJECT_STATUS%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_CM_TASK.OBJECT_VERSION_NUMBER%TYPE) IS
+    r DIGX_CM_TASK%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_CM_TASK t
+       WHERE (t.ID=p_ID OR (t.ID IS NULL AND p_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_CM_TASK (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
+          VALUES (p_ID,p_NAME,p_PARENT_ID,p_EXECUTABLE,p_TASK_TYPE,p_MODULE_TYPE,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATED_DATE,p_OBJECT_STATUS,p_OBJECT_VERSION_NUMBER);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_CM_TASK business key');
+    END;
+    require_ok(((r.NAME=p_NAME) OR (r.NAME IS NULL AND p_NAME IS NULL))
+      AND ((r.PARENT_ID=p_PARENT_ID) OR (r.PARENT_ID IS NULL AND p_PARENT_ID IS NULL))
+      AND ((r.EXECUTABLE=p_EXECUTABLE) OR (r.EXECUTABLE IS NULL AND p_EXECUTABLE IS NULL))
+      AND ((r.TASK_TYPE=p_TASK_TYPE) OR (r.TASK_TYPE IS NULL AND p_TASK_TYPE IS NULL))
+      AND ((r.MODULE_TYPE=p_MODULE_TYPE) OR (r.MODULE_TYPE IS NULL AND p_MODULE_TYPE IS NULL))
+      AND ((r.OBJECT_STATUS=p_OBJECT_STATUS) OR (r.OBJECT_STATUS IS NULL AND p_OBJECT_STATUS IS NULL)),
+      'Conflicting existing DIGX_CM_TASK row');
+  END;
+  PROCEDURE put_7_cm_task_aspects(
+      p_TASK_ID DIGX_CM_TASK_ASPECTS.TASK_ID%TYPE,
+      p_ASPECT DIGX_CM_TASK_ASPECTS.ASPECT%TYPE,
+      p_ENABLED DIGX_CM_TASK_ASPECTS.ENABLED%TYPE) IS
+    r DIGX_CM_TASK_ASPECTS%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_CM_TASK_ASPECTS t
+       WHERE (t.TASK_ID=p_TASK_ID OR (t.TASK_ID IS NULL AND p_TASK_ID IS NULL))
+        AND (t.ASPECT=p_ASPECT OR (t.ASPECT IS NULL AND p_ASPECT IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID,ASPECT,ENABLED)
+          VALUES (p_TASK_ID,p_ASPECT,p_ENABLED);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_CM_TASK_ASPECTS business key');
+    END;
+    require_ok(((r.ENABLED=p_ENABLED) OR (r.ENABLED IS NULL AND p_ENABLED IS NULL)),
+      'Conflicting existing DIGX_CM_TASK_ASPECTS row');
+  END;
+  PROCEDURE put_8_cm_resource_task_rel(
+      p_ID DIGX_CM_RESOURCE_TASK_REL.ID%TYPE,
+      p_RESOURCE_NAME DIGX_CM_RESOURCE_TASK_REL.RESOURCE_NAME%TYPE,
+      p_TASK_ID DIGX_CM_RESOURCE_TASK_REL.TASK_ID%TYPE,
+      p_CREATED_BY DIGX_CM_RESOURCE_TASK_REL.CREATED_BY%TYPE,
+      p_CREATION_DATE DIGX_CM_RESOURCE_TASK_REL.CREATION_DATE%TYPE,
+      p_LAST_UPDATED_BY DIGX_CM_RESOURCE_TASK_REL.LAST_UPDATED_BY%TYPE,
+      p_LAST_UPDATED_DATE DIGX_CM_RESOURCE_TASK_REL.LAST_UPDATED_DATE%TYPE,
+      p_OBJECT_STATUS DIGX_CM_RESOURCE_TASK_REL.OBJECT_STATUS%TYPE,
+      p_OBJECT_VERSION_NUMBER DIGX_CM_RESOURCE_TASK_REL.OBJECT_VERSION_NUMBER%TYPE) IS
+    r DIGX_CM_RESOURCE_TASK_REL%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_CM_RESOURCE_TASK_REL t
+       WHERE (t.RESOURCE_NAME=p_RESOURCE_NAME OR (t.RESOURCE_NAME IS NULL AND p_RESOURCE_NAME IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_CM_RESOURCE_TASK_REL (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
+          VALUES (p_ID,p_RESOURCE_NAME,p_TASK_ID,p_CREATED_BY,p_CREATION_DATE,p_LAST_UPDATED_BY,p_LAST_UPDATED_DATE,p_OBJECT_STATUS,p_OBJECT_VERSION_NUMBER);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_CM_RESOURCE_TASK_REL business key');
+    END;
+    require_ok(((r.TASK_ID=p_TASK_ID) OR (r.TASK_ID IS NULL AND p_TASK_ID IS NULL))
+      AND ((r.OBJECT_STATUS=p_OBJECT_STATUS) OR (r.OBJECT_STATUS IS NULL AND p_OBJECT_STATUS IS NULL)),
+      'Conflicting existing DIGX_CM_RESOURCE_TASK_REL row');
+  END;
+  PROCEDURE put_9_az_policy_ent_map(
+      p_ENTITLEMENT_ID DIGX_AZ_POLICY_ENT_MAP.ENTITLEMENT_ID%TYPE,
+      p_POLICY_ID DIGX_AZ_POLICY_ENT_MAP.POLICY_ID%TYPE) IS
+    r DIGX_AZ_POLICY_ENT_MAP%ROWTYPE;
+  BEGIN
+    BEGIN
+      SELECT * INTO r FROM DIGX_AZ_POLICY_ENT_MAP t
+       WHERE (t.ENTITLEMENT_ID=p_ENTITLEMENT_ID OR (t.ENTITLEMENT_ID IS NULL AND p_ENTITLEMENT_ID IS NULL))
+        AND (t.POLICY_ID=p_POLICY_ID OR (t.POLICY_ID IS NULL AND p_POLICY_ID IS NULL));
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN
+        INSERT INTO DIGX_AZ_POLICY_ENT_MAP (ENTITLEMENT_ID,POLICY_ID)
+          VALUES (p_ENTITLEMENT_ID,p_POLICY_ID);
+        RETURN;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate DIGX_AZ_POLICY_ENT_MAP business key');
+    END;
+  END;
 BEGIN
   LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
+  IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY'!')>0 THEN
+    LOCK TABLE DIGX_AZ_ENTGROUP_ENT_MAPPING,
+    DIGX_AZ_ENTITLEMENT,
+    DIGX_AZ_POLICY_ENT_MAP,
+    DIGX_AZ_RESOURCE,
+    DIGX_AZ_RESOURCE_ACTION,
+    DIGX_CM_RESOURCE_TASK_REL,
+    DIGX_CM_TASK,
+    DIGX_CM_TASK_ASPECTS IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   inspect_journal(TRUE);
   require_ok(v_last>=2,'Run BCO files in numerical order from 01');
 
@@ -196,7 +460,8 @@ BEGIN
 
   -- Record only this file's changes, in the same transaction as its completion marker.
   v_stage := '03_menu_and_policy snapshot';
-  LOCK TABLE DIGX_AZ_ENTGROUP_ENT_MAPPING,
+  IF v_carry=0 THEN
+    LOCK TABLE DIGX_AZ_ENTGROUP_ENT_MAPPING,
     DIGX_AZ_ENTITLEMENT,
     DIGX_AZ_POLICY_ENT_MAP,
     DIGX_AZ_RESOURCE,
@@ -204,190 +469,192 @@ BEGIN
     DIGX_CM_RESOURCE_TASK_REL,
     DIGX_CM_TASK,
     DIGX_CM_TASK_ASPECTS IN EXCLUSIVE MODE NOWAIT;
+  END IF;
   FOR i IN 2..9 LOOP
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''BEFORE'', :t, ROWIDTOCHAR(ROWID) FROM '||v_tables(i) USING v_tables(i);
   END LOOP;
   INSERT INTO HTH261221_FB_TASK (RID, ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, OBJECT_STATUS, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_VERSION_NUMBER)
-  SELECT ROWIDTOCHAR(ROWID), ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, OBJECT_STATUS, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_VERSION_NUMBER FROM DIGX_CM_TASK
-   WHERE ID IN ('CM_N_HAP_SETUP', 'CM_N_HAP_RESET');
+  SELECT ROWIDTOCHAR(ROWID), ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, OBJECT_STATUS, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_VERSION_NUMBER FROM DIGX_CM_TASK original_row
+   WHERE (ID IN ('CM_N_HAP_SETUP', 'CM_N_HAP_RESET'))
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_TASK b WHERE b.RID=ROWIDTOCHAR(original_row.ROWID))
+     AND NOT EXISTS (SELECT 1 FROM HTH261221_FB_LOG l WHERE l.REC_TYPE='ADDED'
+       AND l.ITEM='DIGX_CM_TASK' AND l.RID=ROWIDTOCHAR(original_row.ROWID));
   check_certificate(FALSE);
   -- Begin business SQL
   v_stage := '03 statement 1';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS, LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER) VALUES ('host-to-host-management','host-to-host-managementDisplayName','host-to-host-managementDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
+  put_1_az_resource('host-to-host-management','host-to-host-managementDisplayName','host-to-host-managementDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
   v_stage := '03 statement 2';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS, LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER) VALUES ('host-to-host-search','host-to-host-searchDisplayName','host-to-host-searchDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
+  put_1_az_resource('host-to-host-search','host-to-host-searchDisplayName','host-to-host-searchDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
   v_stage := '03 statement 3';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS, LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER) VALUES ('host-to-host-details','host-to-host-detailsDisplayName','host-to-host-detailsDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
+  put_1_az_resource('host-to-host-details','host-to-host-detailsDisplayName','host-to-host-detailsDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
   v_stage := '03 statement 4';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS, LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER) VALUES ('host-to-host-review','host-to-host-reviewDisplayName','host-to-host-reviewDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
+  put_1_az_resource('host-to-host-review','host-to-host-reviewDisplayName','host-to-host-reviewDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
   v_stage := '03 statement 5';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.searchDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.searchDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.searchDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.searchDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 6';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientIdDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientIdDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientIdDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientIdDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 7';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submitDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submitDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submitDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submitDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 8';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.editDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.editDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.editDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.editDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 9';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disableDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disableDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disableDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disableDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 10';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View','HTH Management search view','HTH Management search view','HTH Management search view Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View','HTH Management search view','HTH Management search view','HTH Management search view Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 11';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View','HTH Management validate UAM Client ID view','HTH Management validate UAM Client ID view','HTH Management validate UAM Client ID view Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View','HTH Management validate UAM Client ID view','HTH Management validate UAM Client ID view','HTH Management validate UAM Client ID view Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 12';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform','HTH Management submit perform','HTH Management submit perform','HTH Management submit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform','HTH Management submit perform','HTH Management submit perform','HTH Management submit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 13';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve','HTH Management submit approve','HTH Management submit approve','HTH Management submit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve','HTH Management submit approve','HTH Management submit approve','HTH Management submit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 14';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform','HTH Management edit perform','HTH Management edit perform','HTH Management edit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform','HTH Management edit perform','HTH Management edit perform','HTH Management edit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 15';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve','HTH Management edit approve','HTH Management edit approve','HTH Management edit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve','HTH Management edit approve','HTH Management edit approve','HTH Management edit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 16';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform','HTH Management disable perform','HTH Management disable perform','HTH Management disable perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform','HTH Management disable perform','HTH Management disable perform','HTH Management disable perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 17';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER) VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve','HTH Management disable approve','HTH Management disable approve','HTH Management disable approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve','HTH Management disable approve','HTH Management disable approve','HTH Management disable approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 18';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtui202604220101','VIW','host-to-host-management','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_4_az_resource_action('hthmgmtui202604220101','VIW','host-to-host-management','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 19';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtuisearch202604220101','VIW','host-to-host-search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_4_az_resource_action('hthmgmtuisearch202604220101','VIW','host-to-host-search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 20';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtuidetail202604220101','VIW','host-to-host-details','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_4_az_resource_action('hthmgmtuidetail202604220101','VIW','host-to-host-details','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 21';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtuireview202604220101','VIW','host-to-host-review','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_4_az_resource_action('hthmgmtuireview202604220101','VIW','host-to-host-review','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 22';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcsearch202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_4_az_resource_action('hthmgmtsvcsearch202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 23';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcvalidate202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View');
+  put_4_az_resource_action('hthmgmtsvcvalidate202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View');
   v_stage := '03 statement 24';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcsubmit202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform');
+  put_4_az_resource_action('hthmgmtsvcsubmit202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform');
   v_stage := '03 statement 25';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcsubmitapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve');
+  put_4_az_resource_action('hthmgmtsvcsubmitapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve');
   v_stage := '03 statement 26';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcedit202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform');
+  put_4_az_resource_action('hthmgmtsvcedit202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform');
   v_stage := '03 statement 27';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvceditapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve');
+  put_4_az_resource_action('hthmgmtsvceditapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve');
   v_stage := '03 statement 28';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcdisable202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform');
+  put_4_az_resource_action('hthmgmtsvcdisable202604220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform');
   v_stage := '03 statement 29';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID) VALUES ('hthmgmtsvcdisableapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve');
+  put_4_az_resource_action('hthmgmtsvcdisableapr202604220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve');
   v_stage := '03 statement 30';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.search_View');
   v_stage := '03 statement 31';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.validateUamClientId_View');
   v_stage := '03 statement 32';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Perform');
   v_stage := '03 statement 33';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit_Approve');
   v_stage := '03 statement 34';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Perform');
   v_stage := '03 statement 35';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit_Approve');
   v_stage := '03 statement 36';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Perform');
   v_stage := '03 statement 37';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID) VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable_Approve');
   v_stage := '03 statement 38';
-  INSERT INTO DIGX_CM_TASK(ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ('PP_N_HTH_ENB','Host to Host Management - Enable','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  put_6_cm_task('PP_N_HTH_ENB','Host to Host Management - Enable','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
   v_stage := '03 statement 39';
-  INSERT INTO DIGX_CM_TASK(ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ('PP_N_HTH_EDT','Host to Host Management - Edit','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  put_6_cm_task('PP_N_HTH_EDT','Host to Host Management - Edit','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
   v_stage := '03 statement 40';
-  INSERT INTO DIGX_CM_TASK(ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ('PP_N_HTH_DIS','Host to Host Management - Disable','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  put_6_cm_task('PP_N_HTH_DIS','Host to Host Management - Disable','PP','Y','ADMINISTRATION','BO','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
   v_stage := '03 statement 41';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_ENB','approval','Y');
+  put_7_cm_task_aspects('PP_N_HTH_ENB','approval','Y');
   v_stage := '03 statement 42';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_ENB','audit','Y');
+  put_7_cm_task_aspects('PP_N_HTH_ENB','audit','Y');
   v_stage := '03 statement 43';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_ENB','blackout','Y');
+  put_7_cm_task_aspects('PP_N_HTH_ENB','blackout','Y');
   v_stage := '03 statement 44';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_EDT','approval','Y');
+  put_7_cm_task_aspects('PP_N_HTH_EDT','approval','Y');
   v_stage := '03 statement 45';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_EDT','audit','Y');
+  put_7_cm_task_aspects('PP_N_HTH_EDT','audit','Y');
   v_stage := '03 statement 46';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_EDT','blackout','Y');
+  put_7_cm_task_aspects('PP_N_HTH_EDT','blackout','Y');
   v_stage := '03 statement 47';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_DIS','approval','Y');
+  put_7_cm_task_aspects('PP_N_HTH_DIS','approval','Y');
   v_stage := '03 statement 48';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_DIS','audit','Y');
+  put_7_cm_task_aspects('PP_N_HTH_DIS','audit','Y');
   v_stage := '03 statement 49';
-  INSERT INTO DIGX_CM_TASK_ASPECTS(TASK_ID, ASPECT, ENABLED) VALUES ('PP_N_HTH_DIS','blackout','Y');
+  put_7_cm_task_aspects('PP_N_HTH_DIS','blackout','Y');
   v_stage := '03 statement 50';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL(ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ((SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','PP_N_HTH_ENB','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.submit','PP_N_HTH_ENB','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 51';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL(ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ((SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','PP_N_HTH_EDT','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.edit','PP_N_HTH_EDT','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 52';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL(ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER) VALUES ((SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','PP_N_HTH_DIS','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','PP_N_HTH_DIS','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 53';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS, LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-  VALUES ('host-to-host-certificate-management','host-to-host-certificate-managementDisplayName','host-to-host-certificate-managementDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
+  put_1_az_resource('host-to-host-certificate-management','host-to-host-certificate-managementDisplayName','host-to-host-certificate-managementDescription','UCN','PRM',NULL,'system',SYSDATE,'system','A',SYSDATE,1);
   v_stage := '03 statement 54';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.searchDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.searchDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.searchDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.searchDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 55';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submitDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submitDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submitDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submitDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 56';
-  INSERT INTO DIGX_AZ_RESOURCE (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.downloadDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.downloadDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.downloadDisplayName','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.downloadDescription','SVC','PRM','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 57';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View','HTH Certificate search view','HTH Certificate search view','HTH Certificate search view Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View','HTH Certificate search view','HTH Certificate search view','HTH Certificate search view Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 58';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform','HTH Certificate submit perform','HTH Certificate submit perform','HTH Certificate submit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform','HTH Certificate submit perform','HTH Certificate submit perform','HTH Certificate submit perform Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 59';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve','HTH Certificate submit approve','HTH Certificate submit approve','HTH Certificate submit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve','HTH Certificate submit approve','HTH Certificate submit approve','HTH Certificate submit approve Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 60';
-  INSERT INTO DIGX_AZ_ENTITLEMENT (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View','HTH Certificate download view','HTH Certificate download view','HTH Certificate download view Description','system',SYSDATE,'system',SYSDATE,'A',1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View','HTH Certificate download view','HTH Certificate download view','HTH Certificate download view Description','system',SYSDATE,'system',SYSDATE,'A',1);
   v_stage := '03 statement 61';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthcertmgmtcmui202606220101','VIW','host-to-host-certificate-management','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
+  put_4_az_resource_action('hthcertmgmtcmui202606220101','VIW','host-to-host-certificate-management','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
   v_stage := '03 statement 62';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthcertsvcsearch202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
+  put_4_az_resource_action('hthcertsvcsearch202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
   v_stage := '03 statement 63';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthcertsvcsubmit202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform');
+  put_4_az_resource_action('hthcertsvcsubmit202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform');
   v_stage := '03 statement 64';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthcertsvcsubmitapr202606220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve');
+  put_4_az_resource_action('hthcertsvcsubmitapr202606220101','APR','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve');
   v_stage := '03 statement 65';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthcertsvcdownload202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View');
+  put_4_az_resource_action('hthcertsvcdownload202606220101','PRM','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View');
   v_stage := '03 statement 66';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-  VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View');
   v_stage := '03 statement 67';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-  VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform');
   v_stage := '03 statement 68';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-  VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve');
   v_stage := '03 statement 69';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-  VALUES ('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View');
+  put_5_az_entgroup_ent_mappi('PP','com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View');
   v_stage := '03 statement 70';
-  INSERT INTO DIGX_AZ_POLICY_ENT_MAP (ENTITLEMENT_ID, POLICY_ID)
-  SELECT DISTINCT ENTITLEMENT_ID, POLICY_ID
-  FROM (
-    SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View' ENTITLEMENT_ID, POLICY_ID
-      FROM DIGX_AZ_POLICY_APP_MAP
-     WHERE APPLICATION_ROLE_ID = 'AP_TL'
-    UNION ALL
-    SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform' ENTITLEMENT_ID, POLICY_ID
-      FROM DIGX_AZ_POLICY_APP_MAP
-     WHERE APPLICATION_ROLE_ID = 'AP_TL'
-    UNION ALL
-    SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve' ENTITLEMENT_ID, POLICY_ID
-      FROM DIGX_AZ_POLICY_APP_MAP
-     WHERE APPLICATION_ROLE_ID = 'AP_TL'
-    UNION ALL
-    SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View' ENTITLEMENT_ID, POLICY_ID
-      FROM DIGX_AZ_POLICY_APP_MAP
-     WHERE APPLICATION_ROLE_ID = 'AP_TL'
-  );
+  FOR src IN (WITH candidates (ENTITLEMENT_ID,POLICY_ID) AS (
+      SELECT DISTINCT ENTITLEMENT_ID, POLICY_ID
+      FROM (
+        SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.search_View' ENTITLEMENT_ID, POLICY_ID
+          FROM DIGX_AZ_POLICY_APP_MAP
+         WHERE APPLICATION_ROLE_ID = 'AP_TL'
+        UNION ALL
+        SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Perform' ENTITLEMENT_ID, POLICY_ID
+          FROM DIGX_AZ_POLICY_APP_MAP
+         WHERE APPLICATION_ROLE_ID = 'AP_TL'
+        UNION ALL
+        SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit_Approve' ENTITLEMENT_ID, POLICY_ID
+          FROM DIGX_AZ_POLICY_APP_MAP
+         WHERE APPLICATION_ROLE_ID = 'AP_TL'
+        UNION ALL
+        SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.download_View' ENTITLEMENT_ID, POLICY_ID
+          FROM DIGX_AZ_POLICY_APP_MAP
+         WHERE APPLICATION_ROLE_ID = 'AP_TL'
+      )
+    ) SELECT * FROM candidates) LOOP
+    put_9_az_policy_ent_map(src.ENTITLEMENT_ID,src.POLICY_ID);
+  END LOOP;
   v_stage := '03 statement 71';
   IF NOT v_cert_exists(0) THEN
     INSERT INTO DIGX_CM_TASK(ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
@@ -415,511 +682,367 @@ BEGIN
     VALUES ((SELECT A.ID FROM (SELECT TO_NUMBER(MAX(TO_NUMBER(ID))) + 1 AS ID FROM DIGX_CM_RESOURCE_TASK_REL) A),'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostCertificateManagement.submit','PP_N_HTH_CERT_UPL','ofssuser',SYSDATE,'ofssuser',SYSDATE,NULL,1);
   END IF;
   v_stage := '03 statement 77';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-     CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-     LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-  VALUES
-    ('hth-account-linkage', 'hth-account-linkageDisplayName',
+  put_1_az_resource('hth-account-linkage', 'hth-account-linkageDisplayName',
      'hth-account-linkageDescription', 'UCN', 'PRM', NULL,
      'system', SYSDATE, 'system', 'A', SYSDATE, 1);
   v_stage := '03 statement 78';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-     CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-     LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-  VALUES
-    ('hth-api-service-mapping', 'hth-api-service-mappingDisplayName',
+  put_1_az_resource('hth-api-service-mapping', 'hth-api-service-mappingDisplayName',
      'hth-api-service-mappingDescription', 'UCN', 'PRM', NULL,
      'system', SYSDATE, 'system', 'A', SYSDATE, 1);
   v_stage := '03 statement 79';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-     CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-     LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-  VALUES
-    ('review-hth-user-access', 'review-hth-user-accessDisplayName',
+  put_1_az_resource('review-hth-user-access', 'review-hth-user-accessDisplayName',
      'review-hth-user-accessDescription', 'UCN', 'PRM', NULL,
      'system', SYSDATE, 'system', 'A', SYSDATE, 1);
   v_stage := '03 statement 80';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search',
      'HTH User Access search', 'HTH User Access search service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 81';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts',
      'HTH User Access accounts', 'HTH User Access eligible accounts service',
      'SVC', 'PRM', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 82';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
      'HTH User Access submit', 'HTH User Access submit service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 83';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
      'HTH User Access edit', 'HTH User Access edit service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 84';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
      'HTH User Access delete', 'HTH User Access delete service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 85';
-  INSERT ALL
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View',
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View',
        'HTH User Access search view', 'HTH User Access search view',
-       'View HTH user access summary', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View',
+       'View HTH user access summary', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View',
        'HTH User Access accounts view', 'HTH User Access accounts view',
-       'View eligible HTH accounts and APIs', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform',
+       'View eligible HTH accounts and APIs', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform',
        'HTH User Access submit perform', 'HTH User Access submit perform',
-       'Submit new HTH user access', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve',
+       'Submit new HTH user access', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve',
        'HTH User Access submit approve', 'HTH User Access submit approve',
-       'Approve new HTH user access', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform',
+       'Approve new HTH user access', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform',
        'HTH User Access edit perform', 'HTH User Access edit perform',
-       'Submit an HTH user access amendment', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve',
+       'Submit an HTH user access amendment', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve',
        'HTH User Access edit approve', 'HTH User Access edit approve',
-       'Approve an HTH user access amendment', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform',
+       'Approve an HTH user access amendment', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform',
        'HTH User Access delete perform', 'HTH User Access delete perform',
-       'Submit HTH user access deletion', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve',
+       'Submit HTH user access deletion', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve',
        'HTH User Access delete approve', 'HTH User Access delete approve',
-       'Approve HTH user access deletion', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-  SELECT 1 FROM DUAL;
+       'Approve HTH user access deletion', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 86';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-base-2026082501', 'VIW', 'user-access-management-base',
+  put_4_az_resource_action('hthuaui-base-2026082501', 'VIW', 'user-access-management-base',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 87';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-valid-2026082501', 'VIW', 'validation',
+  put_4_az_resource_action('hthuaui-valid-2026082501', 'VIW', 'validation',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 88';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-list-2026082501', 'VIW', 'user-list-details',
+  put_4_az_resource_action('hthuaui-list-2026082501', 'VIW', 'user-list-details',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 89';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-summary-2026082501', 'VIW', 'summary',
+  put_4_az_resource_action('hthuaui-summary-2026082501', 'VIW', 'summary',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 90';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-map-2026082501', 'VIW', 'mapping-modules',
+  put_4_az_resource_action('hthuaui-map-2026082501', 'VIW', 'mapping-modules',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View');
   v_stage := '03 statement 91';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-link-2026082501', 'VIW', 'hth-account-linkage',
+  put_4_az_resource_action('hthuaui-link-2026082501', 'VIW', 'hth-account-linkage',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View');
   v_stage := '03 statement 92';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-api-2026082501', 'VIW', 'hth-api-service-mapping',
+  put_4_az_resource_action('hthuaui-api-2026082501', 'VIW', 'hth-api-service-mapping',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View');
   v_stage := '03 statement 93';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuaui-review-2026082501', 'VIW', 'review-hth-user-access',
+  put_4_az_resource_action('hthuaui-review-2026082501', 'VIW', 'review-hth-user-access',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 94';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-search-2026082501', 'PRM',
+  put_4_az_resource_action('hthuasvc-search-2026082501', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
   v_stage := '03 statement 95';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-accts-2026082501', 'PRM',
+  put_4_az_resource_action('hthuasvc-accts-2026082501', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View');
   v_stage := '03 statement 96';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-submit-2026082501', 'PRM',
+  put_4_az_resource_action('hthuasvc-submit-2026082501', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform');
   v_stage := '03 statement 97';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-submit-apr-20260825', 'APR',
+  put_4_az_resource_action('hthuasvc-submit-apr-20260825', 'APR',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve');
   v_stage := '03 statement 98';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-edit-2026082501', 'PRM',
+  put_4_az_resource_action('hthuasvc-edit-2026082501', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform');
   v_stage := '03 statement 99';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-edit-apr-2026082501', 'APR',
+  put_4_az_resource_action('hthuasvc-edit-apr-2026082501', 'APR',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve');
   v_stage := '03 statement 100';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-delete-2026082501', 'PRM',
+  put_4_az_resource_action('hthuasvc-delete-2026082501', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform');
   v_stage := '03 statement 101';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthuasvc-delete-apr-20260825', 'APR',
+  put_4_az_resource_action('hthuasvc-delete-apr-20260825', 'APR',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve');
   v_stage := '03 statement 102';
-  INSERT ALL
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve')
-  SELECT 1 FROM DUAL;
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve');
   v_stage := '03 statement 103';
-  INSERT INTO DIGX_AZ_POLICY_ENT_MAP (ENTITLEMENT_ID, POLICY_ID)
-  SELECT DISTINCT M.TARGET_ENTITLEMENT_ID, P.POLICY_ID
-    FROM (
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform'
-               AS SOURCE_ENTITLEMENT_ID,
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View'
-               AS TARGET_ENTITLEMENT_ID
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.update_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.update_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.delete_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.delete_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.read_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.read_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.create_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.create_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.update_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.update_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.delete_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.delete_Approve',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve'
-        FROM DUAL
-    ) M
-    JOIN DIGX_AZ_POLICY_ENT_MAP P
-      ON P.ENTITLEMENT_ID = M.SOURCE_ENTITLEMENT_ID
-   WHERE NOT EXISTS (
-         SELECT 1
-           FROM DIGX_AZ_POLICY_ENT_MAP H
-          WHERE H.ENTITLEMENT_ID = M.TARGET_ENTITLEMENT_ID
-            AND H.POLICY_ID = P.POLICY_ID
-   );
+  FOR src IN (WITH candidates (ENTITLEMENT_ID,POLICY_ID) AS (
+      SELECT DISTINCT M.TARGET_ENTITLEMENT_ID, P.POLICY_ID
+        FROM (
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform'
+                   AS SOURCE_ENTITLEMENT_ID,
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View'
+                   AS TARGET_ENTITLEMENT_ID
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.update_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.update_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.delete_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.delete_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.read_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.search_View'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.read_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.accounts_View'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.create_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.create_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit_Approve'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.update_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.update_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit_Approve'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.delete_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Perform'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.linkedParty.user.LinkedUserAccountAccess.delete_Approve',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete_Approve'
+            FROM DUAL
+        ) M
+        JOIN DIGX_AZ_POLICY_ENT_MAP P
+          ON P.ENTITLEMENT_ID = M.SOURCE_ENTITLEMENT_ID
+       WHERE NOT EXISTS (
+             SELECT 1
+               FROM DIGX_AZ_POLICY_ENT_MAP H
+              WHERE H.ENTITLEMENT_ID = M.TARGET_ENTITLEMENT_ID
+                AND H.POLICY_ID = P.POLICY_ID
+       )
+    ) SELECT * FROM candidates) LOOP
+    put_9_az_policy_ent_map(src.ENTITLEMENT_ID,src.POLICY_ID);
+  END LOOP;
   v_stage := '03 statement 104';
-  INSERT INTO DIGX_CM_TASK
-    (ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS,
-     OBJECT_VERSION_NUMBER)
-  SELECT P.TARGET_TASK_ID, P.TARGET_TASK_NAME, S.PARENT_ID, S.EXECUTABLE,
-         S.TASK_TYPE, S.MODULE_TYPE, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE,
-         S.OBJECT_STATUS, S.OBJECT_VERSION_NUMBER
-    FROM DIGX_CM_TASK S
-    JOIN (
-      SELECT 'UAT_N_CA' SOURCE_TASK_ID, 'UAT_N_HUA_NEW' TARGET_TASK_ID,
-             'HTH User Access - Create' TARGET_TASK_NAME FROM DUAL
-      UNION ALL
-      SELECT 'UAT_N_UA', 'UAT_N_HUA_EDT', 'HTH User Access - Edit' FROM DUAL
-      UNION ALL
-      SELECT 'UAT_N_DA', 'UAT_N_HUA_DEL', 'HTH User Access - Delete' FROM DUAL
-    ) P ON P.SOURCE_TASK_ID = S.ID;
+  FOR src IN (WITH candidates (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT P.TARGET_TASK_ID, P.TARGET_TASK_NAME, S.PARENT_ID, S.EXECUTABLE,
+             S.TASK_TYPE, S.MODULE_TYPE, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE,
+             S.OBJECT_STATUS, S.OBJECT_VERSION_NUMBER
+        FROM DIGX_CM_TASK S
+        JOIN (
+          SELECT 'UAT_N_CA' SOURCE_TASK_ID, 'UAT_N_HUA_NEW' TARGET_TASK_ID,
+                 'HTH User Access - Create' TARGET_TASK_NAME FROM DUAL
+          UNION ALL
+          SELECT 'UAT_N_UA', 'UAT_N_HUA_EDT', 'HTH User Access - Edit' FROM DUAL
+          UNION ALL
+          SELECT 'UAT_N_DA', 'UAT_N_HUA_DEL', 'HTH User Access - Delete' FROM DUAL
+        ) P ON P.SOURCE_TASK_ID = S.ID
+    ) SELECT * FROM candidates) LOOP
+    put_6_cm_task(src.ID,src.NAME,src.PARENT_ID,src.EXECUTABLE,src.TASK_TYPE,src.MODULE_TYPE,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 105';
-  INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-  SELECT P.TARGET_TASK_ID, A.ASPECT, A.ENABLED
-    FROM DIGX_CM_TASK_ASPECTS A
-    JOIN (
-      SELECT 'UAT_N_CA' SOURCE_TASK_ID, 'UAT_N_HUA_NEW' TARGET_TASK_ID FROM DUAL
-      UNION ALL
-      SELECT 'UAT_N_UA', 'UAT_N_HUA_EDT' FROM DUAL
-      UNION ALL
-      SELECT 'UAT_N_DA', 'UAT_N_HUA_DEL' FROM DUAL
-    ) P ON P.SOURCE_TASK_ID = A.TASK_ID;
+  FOR src IN (WITH candidates (TASK_ID,ASPECT,ENABLED) AS (
+      SELECT P.TARGET_TASK_ID, A.ASPECT, A.ENABLED
+        FROM DIGX_CM_TASK_ASPECTS A
+        JOIN (
+          SELECT 'UAT_N_CA' SOURCE_TASK_ID, 'UAT_N_HUA_NEW' TARGET_TASK_ID FROM DUAL
+          UNION ALL
+          SELECT 'UAT_N_UA', 'UAT_N_HUA_EDT' FROM DUAL
+          UNION ALL
+          SELECT 'UAT_N_DA', 'UAT_N_HUA_DEL' FROM DUAL
+        ) P ON P.SOURCE_TASK_ID = A.TASK_ID
+    ) SELECT * FROM candidates) LOOP
+    put_7_cm_task_aspects(src.TASK_ID,src.ASPECT,src.ENABLED);
+  END LOOP;
   v_stage := '03 statement 106';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-    ((SELECT A.ID FROM
-        (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
-           FROM DIGX_CM_RESOURCE_TASK_REL) A),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
-     'UAT_N_HUA_NEW', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM
+            (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
+               FROM DIGX_CM_RESOURCE_TASK_REL) A),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.submit',
+         'UAT_N_HUA_NEW', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 107';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-    ((SELECT A.ID FROM
-        (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
-           FROM DIGX_CM_RESOURCE_TASK_REL) A),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
-     'UAT_N_HUA_EDT', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM
+            (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
+               FROM DIGX_CM_RESOURCE_TASK_REL) A),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.edit',
+         'UAT_N_HUA_EDT', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 108';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-    ((SELECT A.ID FROM
-        (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
-           FROM DIGX_CM_RESOURCE_TASK_REL) A),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
-     'UAT_N_HUA_DEL', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM
+            (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
+               FROM DIGX_CM_RESOURCE_TASK_REL) A),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostUserAccess.delete',
+         'UAT_N_HUA_DEL', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 109';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate',
      'HTH API Password generate', 'HTH API Password generate service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 110';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked',
      'HTH API Password masked', 'HTH API Password masked view service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 111';
-  INSERT INTO DIGX_AZ_RESOURCE
-    (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal',
+  put_2_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal',
      'HTH API Password reveal', 'HTH API Password reveal service', 'SVC', 'PRM',
      'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 112';
-  INSERT ALL
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform',
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform',
        'HTH API Password generate perform', 'HTH API Password generate perform',
-       'Generate or regenerate a one-time HTH API password setup code', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View',
+       'Generate or regenerate a one-time HTH API password setup code', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View',
        'HTH API Password masked view', 'HTH API Password masked view',
-       'View masked HTH API password code lifecycle status', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform',
+       'View masked HTH API password code lifecycle status', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform',
        'HTH API Password reveal perform', 'HTH API Password reveal perform',
-       'Reveal plaintext HTH API password code (audit logged)', 'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-  SELECT 1 FROM DUAL;
+       'Reveal plaintext HTH API password code (audit logged)', 'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 113';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthapsvc-gen-2026083001', 'PRM',
+  put_4_az_resource_action('hthapsvc-gen-2026083001', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform');
   v_stage := '03 statement 114';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthapsvc-mask-2026083001', 'PRM',
+  put_4_az_resource_action('hthapsvc-mask-2026083001', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View');
   v_stage := '03 statement 115';
-  INSERT INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-  VALUES ('hthapsvc-reveal-2026083001', 'PRM',
+  put_4_az_resource_action('hthapsvc-reveal-2026083001', 'PRM',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal',
           'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform');
   v_stage := '03 statement 116';
-  INSERT ALL
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View')
-    INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-    VALUES ('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform')
-  SELECT 1 FROM DUAL;
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View');
+  put_5_az_entgroup_ent_mappi('UAT', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform');
   v_stage := '03 statement 117';
-  INSERT INTO DIGX_AZ_POLICY_ENT_MAP (ENTITLEMENT_ID, POLICY_ID)
-  SELECT DISTINCT M.TARGET_ENTITLEMENT_ID, P.POLICY_ID
-    FROM (
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Perform'
-               AS SOURCE_ENTITLEMENT_ID,
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform'
-               AS TARGET_ENTITLEMENT_ID
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View'
-        FROM DUAL
-      UNION ALL
-      SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
-             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform'
-        FROM DUAL
-    ) M
-    JOIN DIGX_AZ_POLICY_ENT_MAP P
-      ON P.ENTITLEMENT_ID = M.SOURCE_ENTITLEMENT_ID
-   WHERE NOT EXISTS (
-         SELECT 1
-           FROM DIGX_AZ_POLICY_ENT_MAP H
-          WHERE H.ENTITLEMENT_ID = M.TARGET_ENTITLEMENT_ID
-            AND H.POLICY_ID = P.POLICY_ID
-   );
+  FOR src IN (WITH candidates (ENTITLEMENT_ID,POLICY_ID) AS (
+      SELECT DISTINCT M.TARGET_ENTITLEMENT_ID, P.POLICY_ID
+        FROM (
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.create_Perform'
+                   AS SOURCE_ENTITLEMENT_ID,
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate_Perform'
+                   AS TARGET_ENTITLEMENT_ID
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.masked_View'
+            FROM DUAL
+          UNION ALL
+          SELECT 'com.ofss.digx.app.access.service.account.party.user.UserAccountAccess.read_Perform',
+                 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal_Perform'
+            FROM DUAL
+        ) M
+        JOIN DIGX_AZ_POLICY_ENT_MAP P
+          ON P.ENTITLEMENT_ID = M.SOURCE_ENTITLEMENT_ID
+       WHERE NOT EXISTS (
+             SELECT 1
+               FROM DIGX_AZ_POLICY_ENT_MAP H
+              WHERE H.ENTITLEMENT_ID = M.TARGET_ENTITLEMENT_ID
+                AND H.POLICY_ID = P.POLICY_ID
+       )
+    ) SELECT * FROM candidates) LOOP
+    put_9_az_policy_ent_map(src.ENTITLEMENT_ID,src.POLICY_ID);
+  END LOOP;
   v_stage := '03 statement 118';
-  INSERT INTO DIGX_CM_TASK
-    (ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('UAT_N_HAP_GEN', 'HTH API Password - Generate', 'UAT', 'Y', 'MAINTENANCE',
+  put_6_cm_task('UAT_N_HAP_GEN', 'HTH API Password - Generate', 'UAT', 'Y', 'MAINTENANCE',
      'BO', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
   v_stage := '03 statement 119';
-  INSERT INTO DIGX_CM_TASK
-    (ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS,
-     OBJECT_VERSION_NUMBER)
-  VALUES
-    ('UAT_N_HAP_RVL', 'HTH API Password - Reveal', 'UAT', 'Y', 'MAINTENANCE',
+  put_6_cm_task('UAT_N_HAP_RVL', 'HTH API Password - Reveal', 'UAT', 'Y', 'MAINTENANCE',
      'BO', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
   v_stage := '03 statement 120';
-  INSERT ALL
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('UAT_N_HAP_GEN', 'audit', 'Y')
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('UAT_N_HAP_GEN', 'blackout', 'Y')
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('UAT_N_HAP_RVL', 'audit', 'Y')
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('UAT_N_HAP_RVL', 'blackout', 'Y')
-  SELECT 1 FROM DUAL;
+  put_7_cm_task_aspects('UAT_N_HAP_GEN', 'audit', 'Y');
+  put_7_cm_task_aspects('UAT_N_HAP_GEN', 'blackout', 'Y');
+  put_7_cm_task_aspects('UAT_N_HAP_RVL', 'audit', 'Y');
+  put_7_cm_task_aspects('UAT_N_HAP_RVL', 'blackout', 'Y');
   v_stage := '03 statement 121';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-    ((SELECT A.ID FROM
-        (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
-           FROM DIGX_CM_RESOURCE_TASK_REL) A),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate',
-     'UAT_N_HAP_GEN', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM
+            (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
+               FROM DIGX_CM_RESOURCE_TASK_REL) A),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.generate',
+         'UAT_N_HAP_GEN', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 122';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-    ((SELECT A.ID FROM
-        (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
-           FROM DIGX_CM_RESOURCE_TASK_REL) A),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal',
-     'UAT_N_HAP_RVL', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT A.ID FROM
+            (SELECT NVL(MAX(TO_NUMBER(ID)), 0) + 1 AS ID
+               FROM DIGX_CM_RESOURCE_TASK_REL) A),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reveal',
+         'UAT_N_HAP_RVL', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 123';
   MERGE INTO DIGX_CM_TASK T
   USING (
@@ -939,6 +1062,7 @@ BEGIN
     T.TASK_TYPE = S.TASK_TYPE, T.MODULE_TYPE = S.MODULE_TYPE,
     T.OBJECT_STATUS = S.OBJECT_STATUS, T.LAST_UPDATED_BY = 'ofssuser',
     T.LAST_UPDATED_DATE = SYSDATE, T.OBJECT_VERSION_NUMBER = NVL(T.OBJECT_VERSION_NUMBER, 0) + 1
+  WHERE DECODE(T.NAME,S.NAME,0,1)=1 OR DECODE(T.PARENT_ID,S.PARENT_ID,0,1)=1 OR DECODE(T.EXECUTABLE,S.EXECUTABLE,0,1)=1 OR DECODE(T.TASK_TYPE,S.TASK_TYPE,0,1)=1 OR DECODE(T.MODULE_TYPE,S.MODULE_TYPE,0,1)=1 OR DECODE(T.OBJECT_STATUS,S.OBJECT_STATUS,0,1)=1
   WHEN NOT MATCHED THEN INSERT
     (ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, CREATED_BY,
      CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
@@ -946,177 +1070,155 @@ BEGIN
     (S.ID, S.NAME, S.PARENT_ID, S.EXECUTABLE, S.TASK_TYPE, S.MODULE_TYPE,
      'ofssuser', SYSDATE, 'ofssuser', SYSDATE, S.OBJECT_STATUS, 1);
   v_stage := '03 statement 124';
-  INSERT ALL
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('CM_N_HAP_SETUP', 'audit', 'Y')
-    INTO DIGX_CM_TASK_ASPECTS (TASK_ID, ASPECT, ENABLED)
-    VALUES ('CM_N_HAP_RESET', 'audit', 'Y')
-  SELECT 1 FROM DUAL;
+  put_7_cm_task_aspects('CM_N_HAP_SETUP', 'audit', 'Y');
+  put_7_cm_task_aspects('CM_N_HAP_RESET', 'audit', 'Y');
   v_stage := '03 statement 125';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-     ((SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(ID, '^[0-9]+$') THEN TO_NUMBER(ID) END), 0) + 1
-         FROM DIGX_CM_RESOURCE_TASK_REL),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup',
-     'CM_N_HAP_SETUP', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(ID, '^[0-9]+$') THEN TO_NUMBER(ID) END), 0) + 1
+             FROM DIGX_CM_RESOURCE_TASK_REL),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup',
+         'CM_N_HAP_SETUP', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 126';
-  INSERT INTO DIGX_CM_RESOURCE_TASK_REL
-    (ID, RESOURCE_NAME, TASK_ID, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY,
-     LAST_UPDATED_DATE, OBJECT_STATUS, OBJECT_VERSION_NUMBER)
-  VALUES
-     ((SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(ID, '^[0-9]+$') THEN TO_NUMBER(ID) END), 0) + 1
-         FROM DIGX_CM_RESOURCE_TASK_REL),
-     'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset',
-     'CM_N_HAP_RESET', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1);
+  FOR src IN (WITH candidates (ID,RESOURCE_NAME,TASK_ID,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT (SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(ID, '^[0-9]+$') THEN TO_NUMBER(ID) END), 0) + 1
+             FROM DIGX_CM_RESOURCE_TASK_REL),
+         'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset',
+         'CM_N_HAP_RESET', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, NULL, 1 FROM DUAL
+    ) SELECT * FROM candidates) LOOP
+    put_8_cm_resource_task_rel(src.ID,src.RESOURCE_NAME,src.TASK_ID,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 127';
-  INSERT ALL
-    INTO DIGX_AZ_RESOURCE
-      (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-       CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-       LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('api-password', 'api-passwordDisplayName',
+  put_1_az_resource('api-password', 'api-passwordDisplayName',
        'HTH API Password setup and reset page', 'UCN', 'PRM', NULL,
-       'system', SYSDATE, 'system', 'A', SYSDATE, 1)
-    INTO DIGX_AZ_RESOURCE
-      (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-       CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-       LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status',
+       'system', SYSDATE, 'system', 'A', SYSDATE, 1);
+  put_1_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status',
        'HTH API Password status', 'Read HTH API Password state and public policy',
-       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1)
-    INTO DIGX_AZ_RESOURCE
-      (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-       CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-       LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup',
+       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1);
+  put_1_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup',
        'Set up HTH API Password', 'Create the current HTH API user credential in the configured store',
-       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1)
-    INTO DIGX_AZ_RESOURCE
-      (ID, DISPLAY_NAME, DESCRIPTION, RESOURCE_TYPE, ACTION_TYPE, IS_DEFAULT,
-       CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, ENTITY_STATUS,
-       LAST_UPDATE_DATE, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset',
+       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1);
+  put_1_az_resource('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset',
        'Reset HTH API Password', 'Atomically replace the current HTH API user credential in the configured store',
-       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1)
-  SELECT 1 FROM DUAL;
+       'SVC', 'PRM', NULL, 'system', SYSDATE, 'system', 'A', SYSDATE, 1);
   v_stage := '03 statement 128';
-  INSERT ALL
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View', 'View HTH API Password Status',
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View', 'View HTH API Password Status',
        'View HTH API Password Status', 'View current-user HTH API Password status',
-       'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform', 'Set Up HTH API Password',
+       'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform', 'Set Up HTH API Password',
        'Set Up HTH API Password', 'Set up the current HTH API user password',
-       'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-    INTO DIGX_AZ_ENTITLEMENT
-      (ID, NAME, DISPLAY_NAME, DESCRIPTION, CREATED_BY, CREATION_DATE,
-       LAST_UPDATED_BY, LAST_UPDATE_DATE, ENTITY_STATUS, OBJECT_VERSION_NUMBER)
-    VALUES
-      ('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform', 'Reset HTH API Password',
+       'system', SYSDATE, 'system', SYSDATE, 'A', 1);
+  put_3_az_entitlement('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform', 'Reset HTH API Password',
        'Reset HTH API Password', 'Reset the current HTH API user password',
-       'system', SYSDATE, 'system', SYSDATE, 'A', 1)
-  SELECT 1 FROM DUAL;
+       'system', SYSDATE, 'system', SYSDATE, 'A', 1);
   v_stage := '03 statement 129';
-  INSERT ALL
-    INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-    VALUES ('hthapipwdui-2026090701', 'VIW', 'api-password', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View')
-    INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-    VALUES ('hthapipwdstatus-2026090701', 'PRM',
+  put_4_az_resource_action('hthapipwdui-2026090701', 'VIW', 'api-password', 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View');
+  put_4_az_resource_action('hthapipwdstatus-2026090701', 'PRM',
             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status',
-            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View')
-    INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-    VALUES ('hthapipwdsetup-2026090701', 'PRM',
+            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View');
+  put_4_az_resource_action('hthapipwdsetup-2026090701', 'PRM',
             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup',
-            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform')
-    INTO DIGX_AZ_RESOURCE_ACTION (ID, ACTION_TYPE, RESOURCE_ID, ENTITLEMENT_ID)
-    VALUES ('hthapipwdreset-2026090701', 'PRM',
+            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform');
+  put_4_az_resource_action('hthapipwdreset-2026090701', 'PRM',
             'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset',
-            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform')
-  SELECT 1 FROM DUAL;
+            'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform');
   v_stage := '03 statement 130';
-  INSERT INTO DIGX_AZ_ENTGROUP_ENT_MAPPING (ENT_GROUP_ID, ENTITLEMENT_ID)
-  SELECT DISTINCT SOURCE_GROUP.ENT_GROUP_ID, TARGET_ENT.ENTITLEMENT_ID
-    FROM (
-      SELECT EGM.ENT_GROUP_ID
-        FROM DIGX_AZ_ENTGROUP_ENT_MAPPING EGM
-        JOIN DIGX_AZ_RESOURCE_ACTION RA
-          ON RA.ENTITLEMENT_ID = EGM.ENTITLEMENT_ID
-       WHERE RA.RESOURCE_ID IN (
-         'change-password',
-         'com.ofss.digx.app.user.service.User.changeCredentials'
-       )
-    ) SOURCE_GROUP
-    CROSS JOIN (
-      SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View' ENTITLEMENT_ID FROM DUAL
-      UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform' FROM DUAL
-      UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform' FROM DUAL
-    ) TARGET_ENT;
+  FOR src IN (WITH candidates (ENT_GROUP_ID,ENTITLEMENT_ID) AS (
+      SELECT DISTINCT SOURCE_GROUP.ENT_GROUP_ID, TARGET_ENT.ENTITLEMENT_ID
+        FROM (
+          SELECT EGM.ENT_GROUP_ID
+            FROM DIGX_AZ_ENTGROUP_ENT_MAPPING EGM
+            JOIN DIGX_AZ_RESOURCE_ACTION RA
+              ON RA.ENTITLEMENT_ID = EGM.ENTITLEMENT_ID
+           WHERE RA.RESOURCE_ID IN (
+             'change-password',
+             'com.ofss.digx.app.user.service.User.changeCredentials'
+           )
+        ) SOURCE_GROUP
+        CROSS JOIN (
+          SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View' ENTITLEMENT_ID FROM DUAL
+          UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform' FROM DUAL
+          UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform' FROM DUAL
+        ) TARGET_ENT
+    ) SELECT * FROM candidates) LOOP
+    put_5_az_entgroup_ent_mappi(src.ENT_GROUP_ID,src.ENTITLEMENT_ID);
+  END LOOP;
   v_stage := '03 statement 131';
-  INSERT INTO DIGX_AZ_POLICY_ENT_MAP (ENTITLEMENT_ID, POLICY_ID)
-  SELECT DISTINCT TARGET_ENT.ENTITLEMENT_ID, SOURCE_POLICY.POLICY_ID
-    FROM (
-      SELECT PEM.POLICY_ID
-        FROM DIGX_AZ_POLICY_ENT_MAP PEM
-        JOIN DIGX_AZ_RESOURCE_ACTION RA
-          ON RA.ENTITLEMENT_ID = PEM.ENTITLEMENT_ID
-       WHERE RA.RESOURCE_ID IN (
-         'change-password',
-         'com.ofss.digx.app.user.service.User.changeCredentials'
-       )
-    ) SOURCE_POLICY
-    CROSS JOIN (
-      SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View' ENTITLEMENT_ID FROM DUAL
-      UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform' FROM DUAL
-      UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform' FROM DUAL
-    ) TARGET_ENT;
+  FOR src IN (WITH candidates (ENTITLEMENT_ID,POLICY_ID) AS (
+      SELECT DISTINCT TARGET_ENT.ENTITLEMENT_ID, SOURCE_POLICY.POLICY_ID
+        FROM (
+          SELECT PEM.POLICY_ID
+            FROM DIGX_AZ_POLICY_ENT_MAP PEM
+            JOIN DIGX_AZ_RESOURCE_ACTION RA
+              ON RA.ENTITLEMENT_ID = PEM.ENTITLEMENT_ID
+           WHERE RA.RESOURCE_ID IN (
+             'change-password',
+             'com.ofss.digx.app.user.service.User.changeCredentials'
+           )
+        ) SOURCE_POLICY
+        CROSS JOIN (
+          SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.status_View' ENTITLEMENT_ID FROM DUAL
+          UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.setup_Perform' FROM DUAL
+          UNION ALL SELECT 'com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostApiPassword.reset_Perform' FROM DUAL
+        ) TARGET_ENT
+    ) SELECT * FROM candidates) LOOP
+    put_9_az_policy_ent_map(src.ENTITLEMENT_ID,src.POLICY_ID);
+  END LOOP;
   v_stage := '03 statement 132';
-  INSERT INTO DIGX_CM_TASK (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
-   SELECT 'UAT_N_HAP_REGEN','HTH API Password Code - Re-Generate',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
-   FROM DIGX_CM_TASK WHERE ID='UAT_N_HAP_GEN';
+  FOR src IN (WITH candidates (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT 'UAT_N_HAP_REGEN','HTH API Password Code - Re-Generate',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
+       FROM DIGX_CM_TASK WHERE ID='UAT_N_HAP_GEN'
+    ) SELECT * FROM candidates) LOOP
+    put_6_cm_task(src.ID,src.NAME,src.PARENT_ID,src.EXECUTABLE,src.TASK_TYPE,src.MODULE_TYPE,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 133';
-  INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID,ASPECT,ENABLED) VALUES ('UAT_N_HAP_REGEN','audit','Y');
+  put_7_cm_task_aspects('UAT_N_HAP_REGEN','audit','Y');
   v_stage := '03 statement 134';
-  INSERT INTO DIGX_CM_TASK (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
-   SELECT 'MT_N_CUS_HTH','HTH User Management - Create',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
-   FROM DIGX_CM_TASK WHERE ID='MT_N_CUS';
+  FOR src IN (WITH candidates (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT 'MT_N_CUS_HTH','HTH User Management - Create',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
+       FROM DIGX_CM_TASK WHERE ID='MT_N_CUS'
+    ) SELECT * FROM candidates) LOOP
+    put_6_cm_task(src.ID,src.NAME,src.PARENT_ID,src.EXECUTABLE,src.TASK_TYPE,src.MODULE_TYPE,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 135';
-  INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID,ASPECT,ENABLED) VALUES ('MT_N_CUS_HTH','audit','Y');
+  put_7_cm_task_aspects('MT_N_CUS_HTH','audit','Y');
   v_stage := '03 statement 136';
-  INSERT INTO DIGX_CM_TASK (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
-   SELECT 'MT_N_UUS_HTH','HTH User Management - Edit',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
-   FROM DIGX_CM_TASK WHERE ID='MT_N_UUS';
+  FOR src IN (WITH candidates (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT 'MT_N_UUS_HTH','HTH User Management - Edit',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
+       FROM DIGX_CM_TASK WHERE ID='MT_N_UUS'
+    ) SELECT * FROM candidates) LOOP
+    put_6_cm_task(src.ID,src.NAME,src.PARENT_ID,src.EXECUTABLE,src.TASK_TYPE,src.MODULE_TYPE,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 137';
-  INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID,ASPECT,ENABLED) VALUES ('MT_N_UUS_HTH','audit','Y');
+  put_7_cm_task_aspects('MT_N_UUS_HTH','audit','Y');
   v_stage := '03 statement 138';
-  INSERT INTO DIGX_CM_TASK (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
-   SELECT 'MT_N_RUS_HTH','HTH User Management - View',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
-   FROM DIGX_CM_TASK WHERE ID='MT_N_RUS';
+  FOR src IN (WITH candidates (ID,NAME,PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER) AS (
+      SELECT 'MT_N_RUS_HTH','HTH User Management - View',PARENT_ID,EXECUTABLE,TASK_TYPE,MODULE_TYPE,USER,SYSDATE,USER,SYSDATE,OBJECT_STATUS,1
+       FROM DIGX_CM_TASK WHERE ID='MT_N_RUS'
+    ) SELECT * FROM candidates) LOOP
+    put_6_cm_task(src.ID,src.NAME,src.PARENT_ID,src.EXECUTABLE,src.TASK_TYPE,src.MODULE_TYPE,src.CREATED_BY,src.CREATION_DATE,src.LAST_UPDATED_BY,src.LAST_UPDATED_DATE,src.OBJECT_STATUS,src.OBJECT_VERSION_NUMBER);
+  END LOOP;
   v_stage := '03 statement 139';
-  INSERT INTO DIGX_CM_TASK_ASPECTS (TASK_ID,ASPECT,ENABLED) VALUES ('MT_N_RUS_HTH','audit','Y');
+  put_7_cm_task_aspects('MT_N_RUS_HTH','audit','Y');
   -- End business SQL
 
   v_stage := '03_menu_and_policy verification';
 
   verify_step;
   FOR i IN 2..9 LOOP
-    INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
-      SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
-      FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
-      WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
-        AND t.TABLE_NAME=v_tables(i);
+    IF v_carry=1 THEN
+      UPDATE HTH261221_FB_LOG j SET DATA_ID=(SELECT o.DATA_OBJECT_ID FROM USER_OBJECTS o
+          WHERE o.OBJECT_ID=j.OBJ_ID AND o.OBJECT_TYPE='TABLE' AND o.OBJECT_NAME=j.ITEM)
+        WHERE j.REC_TYPE='SHARED' AND j.ITEM=v_tables(i);
+    ELSE
+      INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)
+        SELECT 'SHARED',o.OBJECT_NAME,o.OBJECT_ID,o.DATA_OBJECT_ID
+        FROM USER_OBJECTS o JOIN USER_TABLES t ON t.TABLE_NAME=o.OBJECT_NAME
+        WHERE o.OBJECT_TYPE='TABLE' AND t.IOT_TYPE IS NULL AND t.PARTITIONED='NO'
+          AND t.TABLE_NAME=v_tables(i);
+    END IF;
     require_ok(SQL%ROWCOUNT=1,'Unexpected table '||v_tables(i));
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''ADDED'', :t, ROWIDTOCHAR(s.ROWID) FROM '||v_tables(i)||' s '

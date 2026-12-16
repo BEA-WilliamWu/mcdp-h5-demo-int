@@ -40,6 +40,7 @@ DECLARE
   TYPE flags IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
   v_cert_exists flags;
 
+  v_lists_extended BOOLEAN := FALSE;
 
   PROCEDURE require_ok(p_ok BOOLEAN, p_message VARCHAR2) IS
   BEGIN
@@ -272,6 +273,121 @@ DECLARE
       AND INSTR(','||REPLACE(UPPER(PROP_VALUE),' ','')||',',',HTH_API_SERVICE_EDIT_SUCCESS,')>0;
     require_ok(v_total=1,'SMS dispatcher configuration');
   END;
+  PROCEDURE extend_tab_tasks IS
+  BEGIN
+    -- Keep the exact existing value. Only the missing entries go into the suffix.
+    DECLARE
+      entry_keys SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
+        'PP_N_HTH_ENB', 'PP_N_HTH_EDT', 'PP_N_HTH_DIS',
+        'PP_N_HTH_CERT_UPL', 'UAT_N_HUA_NEW', 'UAT_N_HUA_EDT',
+        'UAT_N_HUA_DEL');
+      sep CONSTANT VARCHAR2(1) := ',';
+      old_value DIGX_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+      saved_value DIGX_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+      suffix VARCHAR2(32767);
+      value_so_far VARCHAR2(32767);
+      present BOOLEAN := TRUE;
+    BEGIN
+      BEGIN
+        SELECT PROP_VALUE INTO old_value FROM DIGX_FW_CONFIG_ALL_O
+         WHERE PROP_ID='TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU';
+      EXCEPTION
+        WHEN NO_DATA_FOUND THEN present:=FALSE;
+        WHEN TOO_MANY_ROWS THEN
+          RAISE_APPLICATION_ERROR(-20621,'Duplicate configuration for TAB_CHANGE_TASK_CODES');
+      END;
+
+      FOR i IN 1..entry_keys.COUNT LOOP
+        value_so_far:=old_value||suffix;
+        IF NOT (INSTR(sep||value_so_far||sep,sep||entry_keys(i)||sep)>0) THEN
+          IF value_so_far IS NOT NULL AND SUBSTR(value_so_far,-1)<>sep THEN suffix:=suffix||sep; END IF;
+          suffix:=suffix||entry_keys(i);
+        END IF;
+      END LOOP;
+
+      IF NOT present THEN
+        require_ok(v_last<5,'Missing recorded TAB_CHANGE_TASK_CODES');
+        INSERT INTO DIGX_FW_CONFIG_ALL_O
+          (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
+        VALUES ('TAB_CHANGE_TASK_CODES','DayOneConfig',suffix,'OBDX_BU','system',SYSDATE,'system',SYSDATE);
+      ELSIF suffix IS NOT NULL THEN
+        IF v_last>=5 THEN
+          SELECT COUNT(*) INTO v_count FROM DIGX_FW_CONFIG_ALL_O t
+           WHERE PROP_ID='TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
+             AND (EXISTS (SELECT 1 FROM HTH261221_FB_CFG b WHERE b.RID=ROWIDTOCHAR(t.ROWID))
+               OR EXISTS (SELECT 1 FROM HTH261221_FB_LOG j WHERE j.REC_TYPE='ADDED'
+                 AND j.ITEM='DIGX_FW_CONFIG_ALL_O' AND j.RID=ROWIDTOCHAR(t.ROWID)));
+          require_ok(v_count=1,'Missing original snapshot for TAB_CHANGE_TASK_CODES');
+          v_lists_extended:=TRUE;
+        END IF;
+        UPDATE DIGX_FW_CONFIG_ALL_O SET PROP_VALUE=PROP_VALUE||suffix
+         WHERE PROP_ID='TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU' AND DECODE(PROP_VALUE,old_value,1,0)=1;
+        require_ok(SQL%ROWCOUNT=1,'Concurrent change to TAB_CHANGE_TASK_CODES');
+      END IF;
+
+      SELECT PROP_VALUE INTO saved_value FROM DIGX_FW_CONFIG_ALL_O
+       WHERE PROP_ID='TAB_CHANGE_TASK_CODES' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU';
+      require_ok(saved_value=old_value||suffix AND LENGTHB(saved_value)=LENGTHB(old_value||suffix),
+        'Append verification failed for TAB_CHANGE_TASK_CODES');
+    END;
+  END;
+  PROCEDURE extend_crm_tasks IS
+  BEGIN
+    -- Keep the exact existing value. Only the missing entries go into the suffix.
+    DECLARE
+      entry_keys SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
+        'PP_N_HTH_CERT_UPL', 'UAT_N_HUA_NEW', 'UAT_N_HUA_EDT',
+        'UAT_N_HUA_DEL');
+      sep CONSTANT VARCHAR2(1) := '~';
+      old_value DIGX_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+      saved_value DIGX_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+      suffix VARCHAR2(32767);
+      value_so_far VARCHAR2(32767);
+      present BOOLEAN := TRUE;
+    BEGIN
+      BEGIN
+        SELECT PROP_VALUE INTO old_value FROM DIGX_FW_CONFIG_ALL_O
+         WHERE PROP_ID='CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME='CRMConfiguration' AND DETERMINANT_VALUE='N';
+      EXCEPTION
+        WHEN NO_DATA_FOUND THEN present:=FALSE;
+        WHEN TOO_MANY_ROWS THEN
+          RAISE_APPLICATION_ERROR(-20621,'Duplicate configuration for CRM_ALLOWED_TASK_CODES');
+      END;
+
+      FOR i IN 1..entry_keys.COUNT LOOP
+        value_so_far:=old_value||suffix;
+        IF NOT (INSTR(sep||value_so_far||sep,sep||entry_keys(i)||sep)>0) THEN
+          IF value_so_far IS NOT NULL AND SUBSTR(value_so_far,-1)<>sep THEN suffix:=suffix||sep; END IF;
+          suffix:=suffix||entry_keys(i);
+        END IF;
+      END LOOP;
+
+      IF NOT present THEN
+        require_ok(v_last<5,'Missing recorded CRM_ALLOWED_TASK_CODES');
+        INSERT INTO DIGX_FW_CONFIG_ALL_O
+          (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
+        VALUES ('CRM_ALLOWED_TASK_CODES','CRMConfiguration',suffix,'N','system',SYSDATE,'system',SYSDATE);
+      ELSIF suffix IS NOT NULL THEN
+        IF v_last>=5 THEN
+          SELECT COUNT(*) INTO v_count FROM DIGX_FW_CONFIG_ALL_O t
+           WHERE PROP_ID='CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME='CRMConfiguration' AND DETERMINANT_VALUE='N'
+             AND (EXISTS (SELECT 1 FROM HTH261221_FB_CFG b WHERE b.RID=ROWIDTOCHAR(t.ROWID))
+               OR EXISTS (SELECT 1 FROM HTH261221_FB_LOG j WHERE j.REC_TYPE='ADDED'
+                 AND j.ITEM='DIGX_FW_CONFIG_ALL_O' AND j.RID=ROWIDTOCHAR(t.ROWID)));
+          require_ok(v_count=1,'Missing original snapshot for CRM_ALLOWED_TASK_CODES');
+          v_lists_extended:=TRUE;
+        END IF;
+        UPDATE DIGX_FW_CONFIG_ALL_O SET PROP_VALUE=PROP_VALUE||suffix
+         WHERE PROP_ID='CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME='CRMConfiguration' AND DETERMINANT_VALUE='N' AND DECODE(PROP_VALUE,old_value,1,0)=1;
+        require_ok(SQL%ROWCOUNT=1,'Concurrent change to CRM_ALLOWED_TASK_CODES');
+      END IF;
+
+      SELECT PROP_VALUE INTO saved_value FROM DIGX_FW_CONFIG_ALL_O
+       WHERE PROP_ID='CRM_ALLOWED_TASK_CODES' AND PREFERENCE_NAME='CRMConfiguration' AND DETERMINANT_VALUE='N';
+      require_ok(saved_value=old_value||suffix AND LENGTHB(saved_value)=LENGTHB(old_value||suffix),
+        'Append verification failed for CRM_ALLOWED_TASK_CODES');
+    END;
+  END;
   PROCEDURE put_1_fw_config_all_b(
       p_PROP_ID DIGX_FW_CONFIG_ALL_B.PROP_ID%TYPE,
       p_CATEGORY_ID DIGX_FW_CONFIG_ALL_B.CATEGORY_ID%TYPE,
@@ -349,7 +465,17 @@ BEGIN
   require_ok(v_last>=4,'Run BCO files in numerical order from 01');
 
   IF v_last>=5 THEN
-  verify_step;
+    -- Earlier numbered scripts could miss an exact code when a longer code existed.
+    -- Recheck ownership and the saved content under lock before appending any missing codes.
+    LOCK TABLE DIGX_FW_CONFIG_ALL_O IN EXCLUSIVE MODE NOWAIT;
+    table_content('DIGX_FW_CONFIG_ALL_O',FALSE);
+    extend_tab_tasks;
+    extend_crm_tasks;
+    verify_step;
+    IF v_lists_extended THEN
+      table_content('DIGX_FW_CONFIG_ALL_O',TRUE);
+      GOTO commit_step;
+    END IF;
     ROLLBACK;
     DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_05|ALREADY_APPLIED');
     RETURN;
@@ -403,29 +529,6 @@ BEGIN
   put_1_fw_config_all_b('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','approval_assembler','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','N','assembler class for Host to Host Management disable approval','assembler class for Host to Host Management disable approval','system',SYSDATE,'system',SYSDATE,'A',1,'N',NULL);
   v_stage := '05 statement 6';
   put_2_fw_config_all_o('com.ofss.digx.cz.bea.app.hosttohost.service.HostToHostManagement.disable','ApprovalAssemblers','com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostManagementApprovalAssembler','01','system',SYSDATE,'system',SYSDATE);
-  v_stage := '05 statement 7';
-  MERGE INTO DIGX_FW_CONFIG_ALL_O T
-  USING (SELECT 'TAB_CHANGE_TASK_CODES' PROP_ID, 'DayOneConfig' PREFERENCE_NAME, 'OBDX_BU' DETERMINANT_VALUE FROM DUAL) S
-  ON (T.PROP_ID = S.PROP_ID AND T.PREFERENCE_NAME = S.PREFERENCE_NAME AND T.DETERMINANT_VALUE = S.DETERMINANT_VALUE)
-  WHEN MATCHED THEN UPDATE SET T.PROP_VALUE =
-      CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_ENB,PP_N_HTH_EDT,PP_N_HTH_DIS'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_ENB') = 0 THEN ',PP_N_HTH_ENB' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_EDT') = 0 THEN ',PP_N_HTH_EDT' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_DIS') = 0 THEN ',PP_N_HTH_DIS' ELSE '' END
-      END,
-      T.LAST_UPDATED_BY = 'system',
-      T.LAST_UPDATED_DATE = SYSDATE
-  WHERE DECODE(T.PROP_VALUE,CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_ENB,PP_N_HTH_EDT,PP_N_HTH_DIS'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_ENB') = 0 THEN ',PP_N_HTH_ENB' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_EDT') = 0 THEN ',PP_N_HTH_EDT' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_DIS') = 0 THEN ',PP_N_HTH_DIS' ELSE '' END
-      END,0,1)=1
-  WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_ENB,PP_N_HTH_EDT,PP_N_HTH_DIS', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 8';
   put_1_fw_config_all_b('HTH_MANAGEMENT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig', 'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthManagementRepositoryAdapter', 'N', null, null, 'ofssuser', SYSDATE, 'ofssuser', SYSDATE, null, null, 'N', null);
   v_stage := '05 statement 9';
@@ -483,44 +586,6 @@ BEGIN
       'system', SYSDATE, 'system', SYSDATE
     );
   END IF;
-  v_stage := '05 statement 24';
-  MERGE INTO DIGX_FW_CONFIG_ALL_O T
-  USING (SELECT 'TAB_CHANGE_TASK_CODES' PROP_ID, 'DayOneConfig' PREFERENCE_NAME, 'OBDX_BU' DETERMINANT_VALUE FROM DUAL) S
-  ON (T.PROP_ID = S.PROP_ID AND T.PREFERENCE_NAME = S.PREFERENCE_NAME AND T.DETERMINANT_VALUE = S.DETERMINANT_VALUE)
-  WHEN MATCHED THEN UPDATE SET T.PROP_VALUE =
-      CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN ',PP_N_HTH_CERT_UPL' ELSE '' END
-      END,
-      T.LAST_UPDATED_BY = 'system',
-      T.LAST_UPDATED_DATE = SYSDATE
-  WHERE DECODE(T.PROP_VALUE,CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN ',PP_N_HTH_CERT_UPL' ELSE '' END
-      END,0,1)=1
-  WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_CERT_UPL', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
-  v_stage := '05 statement 25';
-  MERGE INTO DIGX_FW_CONFIG_ALL_O T
-  USING (SELECT 'CRM_ALLOWED_TASK_CODES' PROP_ID, 'CRMConfiguration' PREFERENCE_NAME, 'N' DETERMINANT_VALUE FROM DUAL) S
-  ON (T.PROP_ID = S.PROP_ID AND T.PREFERENCE_NAME = S.PREFERENCE_NAME AND T.DETERMINANT_VALUE = S.DETERMINANT_VALUE)
-  WHEN MATCHED THEN UPDATE SET T.PROP_VALUE =
-      CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN '~PP_N_HTH_CERT_UPL' ELSE '' END
-      END,
-      T.LAST_UPDATED_BY = 'system',
-      T.LAST_UPDATED_DATE = SYSDATE
-  WHERE DECODE(T.PROP_VALUE,CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL THEN 'PP_N_HTH_CERT_UPL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'PP_N_HTH_CERT_UPL') = 0 THEN '~PP_N_HTH_CERT_UPL' ELSE '' END
-      END,0,1)=1
-  WHEN NOT MATCHED THEN INSERT (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY, CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  VALUES (S.PROP_ID, S.PREFERENCE_NAME, 'PP_N_HTH_CERT_UPL', S.DETERMINANT_VALUE, 'system', SYSDATE, 'system', SYSDATE);
   v_stage := '05 statement 26';
   put_1_fw_config_all_b(
     'HTH_CERTIFICATE_LOCAL_REPOSITORY_ADAPTER',
@@ -601,88 +666,10 @@ BEGIN
        'ApprovalAssemblers',
        'com.ofss.digx.cz.bea.app.hosttohost.assembler.SubmitHostToHostUserAccessApprovalAssembler',
        '01', 'system', SYSDATE, 'system', SYSDATE);
-  v_stage := '05 statement 34';
-  MERGE INTO DIGX_FW_CONFIG_ALL_O T
-  USING (
-    SELECT 'TAB_CHANGE_TASK_CODES' PROP_ID,
-           'DayOneConfig' PREFERENCE_NAME,
-           'OBDX_BU' DETERMINANT_VALUE
-      FROM DUAL
-  ) S
-  ON (T.PROP_ID = S.PROP_ID
-      AND T.PREFERENCE_NAME = S.PREFERENCE_NAME
-      AND T.DETERMINANT_VALUE = S.DETERMINANT_VALUE)
-  WHEN MATCHED THEN UPDATE SET
-    T.PROP_VALUE =
-      CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
-          THEN 'UAT_N_HUA_NEW,UAT_N_HUA_EDT,UAT_N_HUA_DEL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_NEW') = 0 THEN ',UAT_N_HUA_NEW' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_EDT') = 0 THEN ',UAT_N_HUA_EDT' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_DEL') = 0 THEN ',UAT_N_HUA_DEL' ELSE '' END
-      END,
-    T.LAST_UPDATED_BY = 'system',
-    T.LAST_UPDATED_DATE = SYSDATE
-  WHERE DECODE(T.PROP_VALUE,CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
-          THEN 'UAT_N_HUA_NEW,UAT_N_HUA_EDT,UAT_N_HUA_DEL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_NEW') = 0 THEN ',UAT_N_HUA_NEW' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_EDT') = 0 THEN ',UAT_N_HUA_EDT' ELSE '' END
-          || CASE WHEN INSTR(T.PROP_VALUE, 'UAT_N_HUA_DEL') = 0 THEN ',UAT_N_HUA_DEL' ELSE '' END
-      END,0,1)=1
-  WHEN NOT MATCHED THEN INSERT
-    (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  VALUES
-    (S.PROP_ID, S.PREFERENCE_NAME,
-     'UAT_N_HUA_NEW,UAT_N_HUA_EDT,UAT_N_HUA_DEL', S.DETERMINANT_VALUE,
-     'system', SYSDATE, 'system', SYSDATE);
-  v_stage := '05 statement 35';
-  MERGE INTO DIGX_FW_CONFIG_ALL_O T
-  USING (
-    SELECT 'CRM_ALLOWED_TASK_CODES' PROP_ID,
-           'CRMConfiguration' PREFERENCE_NAME,
-           'N' DETERMINANT_VALUE
-      FROM DUAL
-  ) S
-  ON (T.PROP_ID = S.PROP_ID
-      AND T.PREFERENCE_NAME = S.PREFERENCE_NAME
-      AND T.DETERMINANT_VALUE = S.DETERMINANT_VALUE)
-  WHEN MATCHED THEN UPDATE SET
-    T.PROP_VALUE =
-      CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
-          THEN 'UAT_N_HUA_NEW~UAT_N_HUA_EDT~UAT_N_HUA_DEL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_NEW~') = 0
-               THEN '~UAT_N_HUA_NEW' ELSE '' END
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_EDT~') = 0
-               THEN '~UAT_N_HUA_EDT' ELSE '' END
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_DEL~') = 0
-               THEN '~UAT_N_HUA_DEL' ELSE '' END
-      END,
-    T.LAST_UPDATED_BY = 'system',
-    T.LAST_UPDATED_DATE = SYSDATE
-  WHERE DECODE(T.PROP_VALUE,CASE
-        WHEN T.PROP_VALUE IS NULL OR TRIM(T.PROP_VALUE) IS NULL
-          THEN 'UAT_N_HUA_NEW~UAT_N_HUA_EDT~UAT_N_HUA_DEL'
-        ELSE T.PROP_VALUE
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_NEW~') = 0
-               THEN '~UAT_N_HUA_NEW' ELSE '' END
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_EDT~') = 0
-               THEN '~UAT_N_HUA_EDT' ELSE '' END
-          || CASE WHEN INSTR('~' || T.PROP_VALUE || '~', '~UAT_N_HUA_DEL~') = 0
-               THEN '~UAT_N_HUA_DEL' ELSE '' END
-      END,0,1)=1
-  WHEN NOT MATCHED THEN INSERT
-    (PROP_ID, PREFERENCE_NAME, PROP_VALUE, DETERMINANT_VALUE, CREATED_BY,
-     CREATION_DATE, LAST_UPDATED_BY, LAST_UPDATED_DATE)
-  VALUES
-    (S.PROP_ID, S.PREFERENCE_NAME,
-     'UAT_N_HUA_NEW~UAT_N_HUA_EDT~UAT_N_HUA_DEL', S.DETERMINANT_VALUE,
-     'system', SYSDATE, 'system', SYSDATE);
+  v_stage := '05 statement 7,24,34';
+  extend_tab_tasks;
+  v_stage := '05 statement 25,35';
+  extend_crm_tasks;
   v_stage := '05 statement 36';
   put_1_fw_config_all_b('HTH_USER_ACCESS_ACCOUNT_LOCAL_REPOSITORY_ADAPTER', 'repositoryadapterconfig',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthUserAccessAccountRepositoryAdapter',
@@ -711,26 +698,53 @@ BEGIN
   put_2_fw_config_all_o('HTH_API_PASSWORD_CODE_LOCAL_REPOSITORY_ADAPTER', 'RepositoryAdapterFactories',
        'com.ofss.digx.cz.bea.domain.hosttohost.entity.repository.adapter.LocalHthApiPasswordCodeRepositoryAdapter',
        'OBDX_BU', 'ofssuser', SYSDATE, 'ofssuser', SYSDATE);
-  v_stage := '05 statement 40';
-  INSERT INTO DIGX_CZ_FW_CONFIG_ALL_O
-   (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
-   SELECT 'SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST','DayOneConfig','INWARD_REMITTANCE_ALERT_SUCCESS,TD_MODE1_NOTIFICATION,TD_MODE1_NOTIFICATION_SMS_EN,TD_MODE1_NOTIFICATION_SMS_TC,TD_MODE1_NOTIFICATION_SMS_SC','OBDX_BU',USER,SYSDATE,USER,SYSDATE FROM DUAL
-   WHERE NOT EXISTS (SELECT 1 FROM DIGX_CZ_FW_CONFIG_ALL_O WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU');
-  v_stage := '05 statement 41';
-  UPDATE DIGX_CZ_FW_CONFIG_ALL_O SET PROP_VALUE=NVL(PROP_VALUE,'INWARD_REMITTANCE_ALERT_SUCCESS,TD_MODE1_NOTIFICATION,TD_MODE1_NOTIFICATION_SMS_EN,TD_MODE1_NOTIFICATION_SMS_TC,TD_MODE1_NOTIFICATION_SMS_SC') || ',HTH_API_SERVICE_SUBMIT_SUCCESS',
-   LAST_UPDATED_BY=USER,LAST_UPDATED_DATE=SYSDATE
-   WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
-   AND INSTR(',' || REPLACE(UPPER(PROP_VALUE),' ','') || ',', ',HTH_API_SERVICE_SUBMIT_SUCCESS,')=0;
-  v_stage := '05 statement 42';
-  UPDATE DIGX_CZ_FW_CONFIG_ALL_O SET PROP_VALUE=NVL(PROP_VALUE,'INWARD_REMITTANCE_ALERT_SUCCESS,TD_MODE1_NOTIFICATION,TD_MODE1_NOTIFICATION_SMS_EN,TD_MODE1_NOTIFICATION_SMS_TC,TD_MODE1_NOTIFICATION_SMS_SC') || ',HTH_API_SERVICE_DISABLE_SUCCESS',
-   LAST_UPDATED_BY=USER,LAST_UPDATED_DATE=SYSDATE
-   WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
-   AND INSTR(',' || REPLACE(UPPER(PROP_VALUE),' ','') || ',', ',HTH_API_SERVICE_DISABLE_SUCCESS,')=0;
-  v_stage := '05 statement 43';
-  UPDATE DIGX_CZ_FW_CONFIG_ALL_O SET PROP_VALUE=NVL(PROP_VALUE,'INWARD_REMITTANCE_ALERT_SUCCESS,TD_MODE1_NOTIFICATION,TD_MODE1_NOTIFICATION_SMS_EN,TD_MODE1_NOTIFICATION_SMS_TC,TD_MODE1_NOTIFICATION_SMS_SC') || ',HTH_API_SERVICE_EDIT_SUCCESS',
-   LAST_UPDATED_BY=USER,LAST_UPDATED_DATE=SYSDATE
-   WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU'
-   AND INSTR(',' || REPLACE(UPPER(PROP_VALUE),' ','') || ',', ',HTH_API_SERVICE_EDIT_SUCCESS,')=0;
+  v_stage := '05 statement 40,41,42,43';
+  -- Keep the exact existing value. Only the missing entries go into the suffix.
+  DECLARE
+    entry_keys SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
+      'HTH_API_SERVICE_SUBMIT_SUCCESS', 'HTH_API_SERVICE_DISABLE_SUCCESS', 'HTH_API_SERVICE_EDIT_SUCCESS');
+    sep CONSTANT VARCHAR2(1) := ',';
+    old_value DIGX_CZ_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+    saved_value DIGX_CZ_FW_CONFIG_ALL_O.PROP_VALUE%TYPE;
+    suffix VARCHAR2(32767);
+    value_so_far VARCHAR2(32767);
+    present BOOLEAN := TRUE;
+  BEGIN
+    BEGIN
+      SELECT PROP_VALUE INTO old_value FROM DIGX_CZ_FW_CONFIG_ALL_O
+       WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU';
+    EXCEPTION
+      WHEN NO_DATA_FOUND THEN present:=FALSE;
+      WHEN TOO_MANY_ROWS THEN
+        RAISE_APPLICATION_ERROR(-20621,'Duplicate configuration for SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST');
+    END;
+    -- Keep the BCO SMS dispatcher defaults if no value was configured.
+    IF old_value IS NULL THEN suffix:='INWARD_REMITTANCE_ALERT_SUCCESS,TD_MODE1_NOTIFICATION,TD_MODE1_NOTIFICATION_SMS_EN,TD_MODE1_NOTIFICATION_SMS_TC,TD_MODE1_NOTIFICATION_SMS_SC'; END IF;
+    FOR i IN 1..entry_keys.COUNT LOOP
+      value_so_far:=old_value||suffix;
+      IF NOT (REGEXP_LIKE(','||value_so_far||',',',[[:space:]]*'||entry_keys(i)||'[[:space:]]*,','i')) THEN
+        IF value_so_far IS NOT NULL AND SUBSTR(value_so_far,-1)<>sep THEN suffix:=suffix||sep; END IF;
+        suffix:=suffix||entry_keys(i);
+      END IF;
+    END LOOP;
+
+    IF NOT present THEN
+      require_ok(v_last<5,'Missing recorded SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST');
+      INSERT INTO DIGX_CZ_FW_CONFIG_ALL_O
+        (PROP_ID,PREFERENCE_NAME,PROP_VALUE,DETERMINANT_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE)
+      VALUES ('SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST','DayOneConfig',suffix,'OBDX_BU',USER,SYSDATE,USER,SYSDATE);
+    ELSIF suffix IS NOT NULL THEN
+
+      UPDATE DIGX_CZ_FW_CONFIG_ALL_O SET PROP_VALUE=PROP_VALUE||suffix
+       WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU' AND DECODE(PROP_VALUE,old_value,1,0)=1;
+      require_ok(SQL%ROWCOUNT=1,'Concurrent change to SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST');
+    END IF;
+
+    SELECT PROP_VALUE INTO saved_value FROM DIGX_CZ_FW_CONFIG_ALL_O
+     WHERE PROP_ID='SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST' AND PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU';
+    require_ok(saved_value=old_value||suffix AND LENGTHB(saved_value)=LENGTHB(old_value||suffix),
+      'Append verification failed for SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST');
+  END;
   -- End business SQL
   -- Install missing settings as disabled. Never reset an existing switch.
   INSERT INTO DIGX_CZ_FW_CONFIG_ALL_O
@@ -790,6 +804,7 @@ BEGIN
         +(SELECT COUNT(*) FROM HTH261221_FB_TASK)-v_backups FROM DUAL;
   UPDATE HTH261221_FB_LOG SET ITEM='HTH261221:PARTIAL' WHERE REC_TYPE='RELEASE';
   require_ok(SQL%ROWCOUNT=1,'Missing BCO release marker');
+  <<commit_step>>
   COMMIT;
   DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_05|APPLIED');
 EXCEPTION

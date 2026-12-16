@@ -2,6 +2,10 @@
 
 ## SQL-only delivery for Operations
 
+**UATC BCO regression** — Release Engineering extracts `HTH-261221-UATC-BCO-SMOKE-ONLY.7z` outside Git. Hand over the complete `UATC/BCO/` folder from that archive. The prepared 02 starts with `PREPARED FOR UATC BCO REGRESSION ONLY`. A file marked `TEMPLATE` is not ready for execution.
+
+If 02 stops at `BCO inputs` with missing values, stop the batch. That validation runs before adapter writes. Keep the original recovery tables. Use the complete prepared BCO set and retry 01–07 in the same PDB as the original owner. This input error alone does not require fallback. Never send the filled 02, screenshots of its values or unredacted console output to a public channel.
+
 Use the prepared package for **one environment**. The SQL files under `consulting/db/branch_change_history/261221_BCOHTH/` are blank templates. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work. Operators enter no parameters.
 
 For a retry, run the affected module from 01 with the same prepared files. Keep the database recovery tables intact. The numbered files check the database automatically. Operators do not need a separate check script, a previous log or individual SQL statements. Use this entire release together, including the matching fallback files.
@@ -21,9 +25,9 @@ Both environments use the same `HTH/` files. Connect directly as the HTH table o
 |---|---|
 | `01_create_recovery_tables.sql` | Create the four recovery tables or validate and reuse the existing BCO records. |
 | `02_adapter_config.sql` | Validate the inputs, then configure Code encryption, password policy and the DSP management connection. |
-| `03_menu_and_policy.sql` | Register tasks, menu access, resources, entitlements and standard policy mappings. |
+| `03_menu_and_policy.sql` | Insert missing tasks, menu access, resources, entitlements and standard policy mappings. Conflicting password tasks stop the file without overwriting local task attributes. |
 | `04_authentication.sql` | Register authentication rules and parameters. |
-| `05_day_one_config.sql` | Apply application settings. Preserve existing switches and insert missing switches as N. |
+| `05_day_one_config.sql` | Append missing codes to the three lists below. Preserve existing switches and insert missing switches as N. |
 | `06_error_messages.sql` | Register error messages in three locales. |
 | `07_notification.sql` | Register notification templates and routing. Verify the completed release. |
 
@@ -65,6 +69,8 @@ Treat a nonzero SQL*Plus exit status, an Oracle or SQL*Plus error, or a missing 
 BCO 01 creates HTH261221_FB_LOG, HTH261221_FB_CFG, HTH261221_FB_CZCFG and HTH261221_FB_TASK. The log identifies the release, tables, added rows and completed files. The backup tables retain the prior values for DIGX_FW_CONFIG_ALL_O, DIGX_CZ_FW_CONFIG_ALL_O and DIGX_CM_TASK. Retain them through acceptance.
 
 BCO remains PARTIAL after 02 until 07 succeeds. The installer rejects attempts to skip an unfinished step. A retry preserves the original backups, existing Inquiry settings and the current Y/N settings of the onboarding switches.
+
+The normal batch only extends existing business rows in three lists. BCO 05 appends missing complete codes to `TAB_CHANGE_TASK_CODES` and `SMS_DISPATCHER_SKIP_COUNTRY_CODE_EVENTID_LIST` using commas, and to `CRM_ALLOWED_TASK_CODES` using tildes. It preserves the original text, order and other columns. For an absent or null SMS value it retains the five application defaults before adding the three HTH events. A retry can append codes missed by earlier substring checks when the original journal and data match. No value is truncated. Optional UI switching and approved recovery are separate actions.
 
 Each committed step saves a content digest for each affected table in the existing journal. It covers the rows added by this release, the saved original values and the corresponding current rows. Long notification text is processed in full. A change to another module's row in the same block does not invalidate these records. The checks still require the original table and row identities. A deleted or changed recorded row, an altered backup or a replaced object stops the batch. Keep the journal and refer the conflict to Release Engineering.
 

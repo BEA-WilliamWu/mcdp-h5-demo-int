@@ -1,3 +1,6 @@
+-- 261221 | BCO 02 | TEMPLATE | Do not run with empty release values.
+-- UATC regression uses UATC/BCO/02_adapter_config.sql from HTH-261221-UATC-BCO-SMOKE-ONLY.7z.
+-- Production requires the approved production values. Never use UATC credentials in production.
 -- 261221 | BCO | connect as the BCO owner | 02 adapter config
 -- Dedicated connection. Run the entire file as a script. Stop the job on error.
 -- Restricted after preparation. Do not echo, trace, publish or commit filled copies.
@@ -297,7 +300,13 @@ DECLARE
     v_stage := 'BCO inputs';
     require_ok(TRIM(c_DSP_MGMT_URL) IS NOT NULL AND TRIM(c_DSP_MGMT_CLIENT_ID) IS NOT NULL
       AND TRIM(c_DSP_MGMT_CLIENT_SECRET) IS NOT NULL AND TRIM(c_HTH_CODE_KEY) IS NOT NULL,
-      'The Code key and three DSP values are required');
+      'Missing release values'||
+      CASE WHEN TRIM(c_HTH_CODE_KEY) IS NULL THEN ' HTH_CODE_KEY' END||
+      CASE WHEN TRIM(c_DSP_MGMT_URL) IS NULL THEN ' DSP_MGMT_URL' END||
+      CASE WHEN TRIM(c_DSP_MGMT_CLIENT_ID) IS NULL THEN ' DSP_MGMT_CLIENT_ID' END||
+      CASE WHEN TRIM(c_DSP_MGMT_CLIENT_SECRET) IS NULL THEN ' DSP_MGMT_CLIENT_SECRET' END||
+      '. No adapter writes. For UATC use UATC/BCO/02_adapter_config.sql from '||
+      'HTH-261221-UATC-BCO-SMOKE-ONLY.7z. For production use the approved prepared file.');
     SELECT CASE WHEN USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
                  AND COUNT(*)=23 THEN 1 ELSE 0 END INTO v_ok
     FROM USER_TABLES

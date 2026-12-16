@@ -1,5 +1,11 @@
 # BCO 261221 HTH onboarding
 
+## UATC BCO regression — use the prepared package
+
+[Download the encrypted SQL package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z) and extract it outside Git. Use the seven files directly inside `UATC/BCO/`. The prepared 02 starts with `PREPARED FOR UATC BCO REGRESSION ONLY`. The `consulting/db/` copy is a production preparation template with no private values.
+
+If a blank 02 stopped at `BCO inputs`, keep the recovery tables and rerun the extracted 01–07 in the same database as the same BCO owner. No fallback is needed for that error alone. Stop on any other error. Never use the temporary DSP settings in production.
+
 ## Source and scope
 
 Apply the contents of [consulting](consulting/) to the corresponding paths in the refreshed 261221 source tree. Review shared files against the target branch if it has moved since the baseline.
@@ -8,7 +14,7 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
-| Numbered SQL templates, recovery scripts and optional policy grants | `c2677755` |
+| Numbered SQL templates, recovery scripts and optional policy grants | `441a84b1` |
 
 This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 366 files under `consulting/`.
 
@@ -43,4 +49,4 @@ For the earlier split BCO installation, keep all original database records. The 
 
 Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
-Archive SHA-256 is `b0b61b36cadfb4291f539101bdec1c7fd44efe2ab49f30697a4ddc6e98412a61`.
+Archive SHA-256 is `10bebf998c511624a42790203fb2a40e42857c31127ed2169464b5905ecd5e6b`.

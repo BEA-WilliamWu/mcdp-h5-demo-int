@@ -313,6 +313,12 @@ DECLARE
       PROCEDURE append_key(k VARCHAR2) IS
       BEGIN
         IF TRIM(candidate) IS NULL THEN candidate:=k;
+        -- Recognize the original installer's substring tests only on the old journal.
+        -- Step 05 separately checks complete codes and can append an overlooked entry.
+        ELSIF prop='TAB_CHANGE_TASK_CODES' OR (prop='CRM_ALLOWED_TASK_CODES' AND k='PP_N_HTH_CERT_UPL') THEN
+          IF INSTR(candidate,k)=0 THEN candidate:=candidate||sep||k; END IF;
+        ELSIF prop='CRM_ALLOWED_TASK_CODES' THEN
+          IF INSTR(sep||candidate||sep,sep||k||sep)=0 THEN candidate:=candidate||sep||k; END IF;
         ELSIF INSTR(sep||REPLACE(UPPER(candidate),' ','')||sep,sep||k||sep)=0 THEN
           candidate:=candidate||sep||k;
         END IF;
@@ -2586,10 +2592,18 @@ DECLARE
     check_object(4,'OWN_AUX','HTH261221_FB_TASK');
   END;
   PROCEDURE restore_rows(target VARCHAR2, backup VARCHAR2, cols VARCHAR2) IS
+    changed VARCHAR2(4000);
+    col VARCHAR2(30);
   BEGIN
+    -- Keep unchanged baseline rows out of UPDATE, including pre-existing password tasks.
+    FOR i IN 1..REGEXP_COUNT(cols,',')+1 LOOP
+      col:=TRIM(REGEXP_SUBSTR(cols,'[^,]+',1,i));
+      IF i>1 THEN changed:=changed||' OR '; END IF;
+      changed:=changed||'DECODE(t.'||col||',b.'||col||',0,1)=1';
+    END LOOP;
     EXECUTE IMMEDIATE 'UPDATE '||target||' t SET ('||cols||')=(SELECT '||cols||' FROM '
       ||backup||' b WHERE b.RID=ROWIDTOCHAR(t.ROWID)) WHERE EXISTS (SELECT 1 FROM '
-      ||backup||' b WHERE b.RID=ROWIDTOCHAR(t.ROWID))';
+      ||backup||' b WHERE b.RID=ROWIDTOCHAR(t.ROWID) AND ('||changed||'))';
   END;
   PROCEDURE check_object(name_in VARCHAR2) IS
   BEGIN

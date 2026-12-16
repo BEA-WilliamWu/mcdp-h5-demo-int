@@ -302,6 +302,12 @@ DECLARE
       PROCEDURE append_key(k VARCHAR2) IS
       BEGIN
         IF TRIM(candidate) IS NULL THEN candidate:=k;
+        -- Recognize the original installer's substring tests only on the old journal.
+        -- Step 05 separately checks complete codes and can append an overlooked entry.
+        ELSIF prop='TAB_CHANGE_TASK_CODES' OR (prop='CRM_ALLOWED_TASK_CODES' AND k='PP_N_HTH_CERT_UPL') THEN
+          IF INSTR(candidate,k)=0 THEN candidate:=candidate||sep||k; END IF;
+        ELSIF prop='CRM_ALLOWED_TASK_CODES' THEN
+          IF INSTR(sep||candidate||sep,sep||k||sep)=0 THEN candidate:=candidate||sep||k; END IF;
         ELSIF INSTR(sep||REPLACE(UPPER(candidate),' ','')||sep,sep||k||sep)=0 THEN
           candidate:=candidate||sep||k;
         END IF;

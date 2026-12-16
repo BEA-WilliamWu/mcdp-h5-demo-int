@@ -37,12 +37,11 @@ Release Engineering should extract the encrypted archive from the release root i
 
 Start with existing BCO and Inquiry, without a prior onboarding installation, or resume this exact version after a controlled stop. Confirm the PDB, owner names, maintenance window, stopped writes and approved backup. For an older installation use its original recovery procedure or the approved restore point first. The current BCO installer and fallback accept only the 261221-V3 journal.
 
-Use a new restricted folder outside Git. Copy the shared HTH folder and the BCO folder. Keep only the matching BCO check and synonym subfolders for that environment. Never merge deliveries. Fill the empty `q'[]'` constants in the two files below before handoff. Use another Oracle delimiter if the value contains `]'`. The execution account must own the BCO tables and use its own current schema. Both installation owners need CREATE TABLE and quota in their own schemas.
+Use a new restricted folder outside Git. Copy the shared HTH folder and the BCO folder. Keep only the matching BCO check and synonym subfolders for that environment. Never merge deliveries. Both installation owners need CREATE TABLE and quota in their own schemas.
 
-| File | Release values |
-|---|---|
-| `BCO/01_create_recovery_tables.sql` | BCO_OWNER, the approved BCO login for the target PDB |
-| `BCO/02_adapter_config.sql` | HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET |
+Connect directly as the owner of the 23 BCO tables in the target PDB. The schema name can differ between environments. `BCO/01_create_recovery_tables.sql` needs no input. It checks the current schema and table ownership before creating the recovery tables.
+
+Only `BCO/02_adapter_config.sql` needs values for the normal batch. Before handoff, fill the four empty `q'[]'` constants for HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET. Use another Oracle delimiter if a value contains `]'`.
 
 Use a separate Base64-encoded 32-byte Code key per environment. Use the existing key on retries. All instances in the environment share that key. Use the HTTPS management endpoint. Protect the finished scripts, archives and logs as secrets. Disable SQL tracing and command echo.
 

@@ -9,10 +9,6 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
-  -- Release preparation only. Fill each empty q'[]' below before distribution.
-  -- Insert the exact approved text between [ and ]. Use another delimiter if it contains ]'.
-  c_BCO_OWNER                CONSTANT VARCHAR2(4000) := q'[]';
-  -- End of release values. No operator input.
   v_ok NUMBER;
   v_stage VARCHAR2(140) := 'prerequisites';
   v_count NUMBER;
@@ -137,7 +133,6 @@ DECLARE
   END;
 
 BEGIN
-  require_ok(USER=UPPER(TRIM(c_BCO_OWNER)),'Wrong BCO owner');
   SELECT CASE WHEN USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
                AND COUNT(*)=23 THEN 1 ELSE 0 END INTO v_ok
   FROM USER_TABLES

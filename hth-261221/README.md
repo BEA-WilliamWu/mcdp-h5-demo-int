@@ -8,7 +8,7 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
-| Numbered SQL templates, recovery scripts and optional policy grants | `db267bff` |
+| Numbered SQL templates, recovery scripts and optional policy grants | `df930ff7` |
 
 This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 365 files under `consulting/`.
 
@@ -31,14 +31,14 @@ Read the [DBA runbook](DBA-Runbook.md) before preparing a batch. Replace the ent
 | HTH table owner in UATC or production | [HTH](consulting/db/branch_change_history/261221_BCOHTH/HTH/) | 01 and 02 |
 | BCO owner | [BCO](consulting/db/branch_change_history/261221_BCOHTH/BCO/) | 01 through 07 |
 
-Connect directly as the HTH table owner in the intended PDB. The shared HTH scripts use the current schema without identifying the environment. Run HTH first, then BCO. Exclude all subfolders. Use the matching environment for the optional private synonyms and access checks under BCO. Table grants are a separate DBA request.
+Connect directly as the HTH table owner in the intended PDB. The shared HTH scripts use the current schema without identifying the environment. Run HTH first, then connect as the local BCO table owner. BCO file 01 requires no account name. Only file 02 needs release values in the normal batch. Exclude all subfolders. Use the matching environment for the optional private synonyms and access checks under BCO. Table grants are a separate DBA request.
 
 ### UATC BCO regression test
 
-[Download the encrypted UATC package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z). Release Engineering extracts it with 7-Zip using the separately supplied password. Follow the enclosed English execution instructions. The direct SQL files require no parameter entry. Use neither this package nor its temporary DSP values for production.
+[Download the encrypted UATC package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z). Release Engineering extracts it with 7-Zip using the separately supplied password. Follow the enclosed English execution instructions. The direct SQL files require no parameter entry. Verify the UATC connection before execution. This package contains temporary DSP values for UATC regression testing only.
 
 The 15 December partial installation needs its original recovery procedure before a fresh run. The new fallback handles only the matching V3 BCO journal.
 
 Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
-Archive SHA-256 is `df800fd5d6d73c982b22d0fc80aee045041554b555b6ccd001aeb35acb38dd75`.
+Archive SHA-256 is `f9d559e89c1c2b525c3b676012e115fc832a74d214e0865d45fa4e040942eded`.

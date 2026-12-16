@@ -6,7 +6,7 @@ Use the prepared package for **one environment**. The files under `consulting/db
 
 **UATC prerequisite** — Release Engineering must first confirm that the 15 December 2026 partial installation has been restored to the approved baseline. Preserve the original journals. Never clear them to force a rerun. This package cannot repair or reverse that earlier installation.
 
-1. Use the owner shown below for each folder in the same target PDB. Select only the direct SQL files. Run them as scripts in ascending order, one at a time. A separate connection per file is supported.
+1. Use SQL*Plus with the owner shown below for each folder in the same target PDB. Run only the direct SQL files with `@filename.sql`, in ascending order, one at a time. A separate connection per file is supported.
 2. Exclude all subfolders. Never add the optional switches, synonyms, policy assignments (`BCO/policy_grants/`), checks or recovery scripts to the normal batch.
 3. Stop on the first failure. Retain the restricted log and all recovery tables. Report the failed filename to Release Engineering. Avoid automatic recovery.
 
@@ -47,11 +47,22 @@ Use a separate Base64-encoded 32-byte Code key per environment. Use the existing
 
 The regular installation leaves the BCM high-risk list unchanged and does not assign BM policies to users. Keep certificate registration and authentication in scope. Review the deferred risk-list integration before BCM activation.
 
-### Interrupted installations
+### Repeating a batch or resuming after a stop
+
+Keep writes stopped. Use the same prepared files, owner and PDB. After correcting the cause of a failure, start the affected module at 01 in a fresh SQL*Plus session. Run HTH 01–02 and BCO 01–07 in order. Never run two copies at once. Never add a fallback file to an installation run.
+
+| Situation | Expected behavior |
+|---|---|
+| A file completed successfully | It validates the recorded state and reports `ALREADY_APPLIED`. A newly completed file reports `APPLIED`. A clean repeat returns two HTH markers and seven BCO markers. |
+| File 01 stopped after a recorded table or index | The installer checks the build, object identities and empty tables. It resumes at the first unfinished object. Temporary progress rows are removed when 01 completes. |
+| HTH 02 or BCO 02–07 failed before commit | The failed file rolls back its data and completion marker together. Earlier successful files remain committed. A retry skips the completed files. |
+| An object was created before its record committed, a protected object or value changed, or an older journal is present | Stop and retain the logs and tables for review. Never drop objects, clear journal rows or change the Code key to force a retry. |
+
+Treat a nonzero SQL*Plus exit status, an Oracle or SQL*Plus error, or a missing completion marker as a failed run. Save the restricted log. A SQL*Plus client error can occur before the database receives the file.
 
 BCO 01 creates HTH261221_FB_LOG, HTH261221_FB_CFG, HTH261221_FB_CZCFG and HTH261221_FB_TASK. The log identifies the release, tables, added rows and completed files. The backup tables retain the prior values for DIGX_FW_CONFIG_ALL_O, DIGX_CZ_FW_CONFIG_ALL_O and DIGX_CM_TASK. Retain them through acceptance.
 
-Each BCO file from 02 to 07 commits its business changes and completion marker together. Earlier successful files remain committed if a later file fails. While writes remain suspended, fix the failure and rerun the same approved BCO set from 01. Completed steps validate and skip their writes. Files cannot jump over an incomplete step. The release remains PARTIAL until 07 succeeds. Incomplete DDL, a different installer, changed protected data or a damaged journal requires DBA review. Never drop or edit the journal to bypass a stop.
+BCO remains PARTIAL after 02 until 07 succeeds. The installer rejects attempts to skip an unfinished step. A retry preserves the original backups, existing Inquiry settings and the current Y/N settings of the onboarding switches.
 
 ### Optional UI switches
 

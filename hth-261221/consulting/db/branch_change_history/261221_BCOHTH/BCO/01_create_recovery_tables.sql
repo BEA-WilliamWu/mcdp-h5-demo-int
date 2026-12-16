@@ -9,6 +9,8 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
+  c_build CONSTANT VARCHAR2(24) := '7ac06b81e5a1f19d491fd3a5';
+  v_done NUMBER := 0;
   v_ok NUMBER;
   v_stage VARCHAR2(140) := 'prerequisites';
   v_count NUMBER;
@@ -132,6 +134,59 @@ DECLARE
     END LOOP;
   END;
 
+  -- Oracle commits DDL independently. Only resume at a recorded boundary in this build.
+  PROCEDURE save_progress(p_step NUMBER) IS
+  BEGIN
+    IF p_step=1 THEN
+      EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG (REC_TYPE, ITEM, OBJ_ID)
+        VALUES ('DDL_BUILD', :stamp, 1)!' USING c_build;
+    ELSE
+      EXECUTE IMMEDIATE q'!UPDATE HTH261221_FB_LOG SET OBJ_ID=:step
+        WHERE REC_TYPE='DDL_BUILD' AND ITEM=:stamp AND OBJ_ID=:previous!'
+        USING p_step,c_build,p_step-1;
+    END IF;
+    require_ok(SQL%ROWCOUNT=1,'Unexpected DDL checkpoint');
+    COMMIT;
+  END;
+  PROCEDURE verify_progress IS
+    PROCEDURE check_object(p_step NUMBER, p_kind VARCHAR2, p_name VARCHAR2) IS
+      n NUMBER;
+      object_kind VARCHAR2(5) := CASE WHEN p_kind='DDL_INDEX' THEN 'INDEX' ELSE 'TABLE' END;
+    BEGIN
+      SELECT COUNT(*) INTO n FROM USER_OBJECTS WHERE OBJECT_NAME=p_name;
+      IF p_step>v_done THEN
+        require_ok(n=0,'Unrecorded object '||p_name);
+        RETURN;
+      END IF;
+      require_ok(n=1,'Missing or ambiguous object '||p_name);
+      EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_FB_LOG j JOIN USER_OBJECTS o
+        ON o.OBJECT_NAME=j.ITEM AND o.OBJECT_ID=j.OBJ_ID
+        WHERE j.REC_TYPE=:kind AND j.ITEM=:name AND o.OBJECT_TYPE=:typ AND o.STATUS='VALID'!'
+        INTO n USING p_kind,p_name,object_kind;
+      require_ok(n=1,'Unverified object '||p_name);
+      IF object_kind='TABLE' AND p_step>1 THEN
+        require_ok(scalar_count('SELECT COUNT(*) FROM '||p_name||' WHERE ROWNUM=1')=0,
+          'Unexpected data in '||p_name);
+      END IF;
+    END;
+  BEGIN
+    v_stage := '01 verify recorded DDL';
+    EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT';
+    EXECUTE IMMEDIATE q'!SELECT COUNT(*),MAX(OBJ_ID) FROM HTH261221_FB_LOG
+      WHERE REC_TYPE='DDL_BUILD' AND ITEM=:stamp!' INTO v_count,v_done USING c_build;
+    require_ok(v_count=1 AND v_done BETWEEN 1 AND 4 AND v_done=TRUNC(v_done),
+      'Missing or incompatible DDL checkpoint. Preserve the journal and use the same package');
+    require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG!')=v_done+3
+      AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE='RELEASE' AND ITEM='HTH261221:DDL'!')=1
+      AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE='SCOPE' AND ITEM='BCO'!')=1,
+      'Unexpected DDL journal contents');
+    check_object(1,'OWN_AUX','HTH261221_FB_LOG');
+    check_object(2,'OWN_AUX','HTH261221_FB_CFG');
+    check_object(3,'OWN_AUX','HTH261221_FB_CZCFG');
+    check_object(4,'OWN_AUX','HTH261221_FB_TASK');
+  END;
 BEGIN
   SELECT CASE WHEN USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
                AND COUNT(*)=23 THEN 1 ELSE 0 END INTO v_ok
@@ -149,20 +204,25 @@ BEGIN
   SELECT COUNT(*) INTO v_objects FROM USER_OBJECTS WHERE OBJECT_NAME IN (
     'HTH261221_FB_LOG','HTH261221_FB_CFG','HTH261221_FB_CZCFG','HTH261221_FB_TASK');
   IF v_objects>0 THEN
-    require_ok(v_objects=4,'Incomplete recovery tables. Preserve the current installation');
+    SELECT COUNT(*) INTO v_count FROM USER_TABLES WHERE TABLE_NAME='HTH261221_FB_LOG';
+    require_ok(v_count=1,'Missing recovery journal. Preserve the current installation');
     EXECUTE IMMEDIATE 'LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT';
-    inspect_journal(TRUE);
-    require_ok(v_version=1,'Unverified installer. Preserve the journal');
-    ROLLBACK;
-    DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_DDL|ALREADY_APPLIED');
-    RETURN;
+    IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='DDL_BUILD'!')=0 THEN
+      require_ok(v_objects=4,'Incomplete recovery tables. Preserve the current installation');
+      inspect_journal(TRUE);
+      require_ok(v_version=1,'Unverified installer. Preserve the journal');
+      ROLLBACK;
+      DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_DDL|ALREADY_APPLIED');
+      RETURN;
+    END IF;
+    verify_progress;
   END IF;
   -- A previous run may have left business rows even if someone removed the journal.
   SELECT COUNT(*) INTO v_count FROM DIGX_CM_TASK
    WHERE ID IN ('PP_N_HTH_ENB','PP_N_HTH_EDT','PP_N_HTH_DIS');
   require_ok(v_count=0,'Existing HTH onboarding tasks without a journal. Restore the approved baseline first');
-  IF v_objects=0 THEN
-    v_stage := '01 create recovery journal';
+  v_stage := '01 create recovery tables';
+  IF v_done<1 THEN
     EXECUTE IMMEDIATE q'!CREATE TABLE HTH261221_FB_LOG ROWDEPENDENCIES AS
     SELECT CAST('RELEASE' AS VARCHAR2(12)) REC_TYPE, CAST('HTH261221:DDL' AS VARCHAR2(30)) ITEM,
            CAST(NULL AS VARCHAR2(18)) RID, CAST(NULL AS NUMBER) OBJ_ID,
@@ -172,14 +232,20 @@ BEGIN
     SELECT 'OWN_AUX', OBJECT_NAME, OBJECT_ID FROM ALL_OBJECTS
      WHERE OWNER = USER AND OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = 'HTH261221_FB_LOG'
     UNION ALL SELECT 'SCOPE', 'BCO', NULL FROM DUAL!';
-    COMMIT;
+    require_ok(SQL%ROWCOUNT=2,'Could not record HTH261221_FB_LOG');
+    save_progress(1);
+  END IF;
+  IF v_done<2 THEN
     EXECUTE IMMEDIATE q'!CREATE TABLE HTH261221_FB_CFG AS
     SELECT ROWIDTOCHAR(ROWID) RID, PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE
       FROM DIGX_FW_CONFIG_ALL_O WHERE 1 = 0!';
     EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG (REC_TYPE, ITEM, OBJ_ID)
     SELECT 'OWN_AUX', OBJECT_NAME, OBJECT_ID FROM ALL_OBJECTS
      WHERE OWNER = USER AND OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = 'HTH261221_FB_CFG'!';
-    COMMIT;
+    require_ok(SQL%ROWCOUNT=1,'Could not record HTH261221_FB_CFG');
+    save_progress(2);
+  END IF;
+  IF v_done<3 THEN
     EXECUTE IMMEDIATE q'!CREATE TABLE HTH261221_FB_CZCFG AS
     SELECT ROWIDTOCHAR(ROWID) RID, PROP_ID, PREFERENCE_NAME, DETERMINANT_VALUE, PROP_VALUE, LAST_UPDATED_BY, LAST_UPDATED_DATE
       , PROP_VALUE INSTALLED_VALUE, LAST_UPDATED_BY INSTALLED_BY, LAST_UPDATED_DATE INSTALLED_DATE
@@ -187,19 +253,27 @@ BEGIN
     EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG (REC_TYPE, ITEM, OBJ_ID)
     SELECT 'OWN_AUX', OBJECT_NAME, OBJECT_ID FROM ALL_OBJECTS
      WHERE OWNER = USER AND OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = 'HTH261221_FB_CZCFG'!';
-    COMMIT;
+    require_ok(SQL%ROWCOUNT=1,'Could not record HTH261221_FB_CZCFG');
+    save_progress(3);
+  END IF;
+  IF v_done<4 THEN
     EXECUTE IMMEDIATE q'!CREATE TABLE HTH261221_FB_TASK AS
     SELECT ROWIDTOCHAR(ROWID) RID, ID, NAME, PARENT_ID, EXECUTABLE, TASK_TYPE, MODULE_TYPE, OBJECT_STATUS, LAST_UPDATED_BY, LAST_UPDATED_DATE, OBJECT_VERSION_NUMBER
       FROM DIGX_CM_TASK WHERE 1 = 0!';
     EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG (REC_TYPE, ITEM, OBJ_ID)
     SELECT 'OWN_AUX', OBJECT_NAME, OBJECT_ID FROM ALL_OBJECTS
      WHERE OWNER = USER AND OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = 'HTH261221_FB_TASK'!';
-    EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM) VALUES ('INSTALLER','261221-V3')!';
-    COMMIT;
+    require_ok(SQL%ROWCOUNT=1,'Could not record HTH261221_FB_TASK');
+    save_progress(4);
   END IF;
-
+  verify_progress;
+  require_ok(v_done=4,'Incomplete DDL checkpoint');
+  EXECUTE IMMEDIATE q'!DELETE FROM HTH261221_FB_LOG WHERE REC_TYPE ='DDL_BUILD'!';
+  require_ok(SQL%ROWCOUNT=1,'Unexpected DDL checkpoint count');
+  EXECUTE IMMEDIATE q'!INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM) VALUES ('INSTALLER','261221-V3')!';
   inspect_journal(FALSE);
   require_ok(v_phase='HTH261221:DDL','Unverified recovery tables');
+  COMMIT;
   DBMS_OUTPUT.PUT_LINE('HTH261221|BCO_DDL|APPLIED');
 EXCEPTION
   WHEN OTHERS THEN

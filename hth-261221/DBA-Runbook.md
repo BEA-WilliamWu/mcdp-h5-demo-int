@@ -2,11 +2,11 @@
 
 ## SQL-only delivery for Operations
 
-**UATC BCO regression** — Release Engineering extracts `HTH-261221-UATC-BCO-SMOKE-ONLY.7z` outside Git. Hand over the complete `UATC/BCO/` folder from that archive. The prepared 02 starts with `PREPARED FOR UATC BCO REGRESSION ONLY`. A file marked `TEMPLATE` is not ready for execution.
+**UATC BCO regression** uses the seven numbered files directly in `BCO/`. Use the copy of 02 marked `UATC BCO REGRESSION ONLY`. There is no archive to unpack for the standard run and no operator input. The temporary DSP endpoint cannot test live HTH functionality.
 
-If 02 stops at `BCO inputs` with missing values, stop the batch. That validation runs before adapter writes. Keep the original recovery tables. Use the complete prepared BCO set and retry 01–07 in the same PDB as the original owner. This input error alone does not require fallback. Never send the filled 02, screenshots of its values or unredacted console output to a public channel.
+**Production** requires a private release copy with all four approved parameters. The default 02 does not detect the environment. Never run the default file in production.
 
-Use the prepared package for **one environment**. The SQL files under `consulting/db/branch_change_history/261221_BCOHTH/` are blank templates. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work. Operators enter no parameters.
+If an earlier blank 02 stopped at `BCO inputs` for missing values, retain all four recovery tables. Retry 01–07 in the same PDB as the original owner. The missing-input error alone does not require fallback. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work.
 
 For a retry, run the affected module from 01 with the same prepared files. Keep the database recovery tables intact. The numbered files check the database automatically. Operators do not need a separate check script, a previous log or individual SQL statements. Use this entire release together, including the matching fallback files.
 
@@ -35,7 +35,9 @@ Table grants require a separate DBA request. When requested, create private syno
 
 ### UATC BCO regression test only
 
-Extract the encrypted UATC archive into a new restricted directory and follow `DBA-Execution.md`. Store the password separately. The prepared values are for regression testing with temporary DSP settings. Use approved production values for a production release. A BCO retry alone requires only the seven direct BCO files.
+Use the direct 02 with its four defaults intact. The endpoint uses the reserved `.invalid` domain. When values are absent, 02 calls `SYS.DBMS_CRYPTO.RANDOMBYTES` for a new 32-byte Code key and temporary DSP client values. The script stores them only in the database. It never grants privileges or prints the values. It verifies recorded data and recognizes the earlier private UATC values. A changed or conflicting setting stops the batch. A complete retry needs no random generation. A full fallback that removes the settings followed by a fresh install generates new values.
+
+If generation explicitly fails for lack of package access, stop. No adapter writes were made by that attempt. Use an approved account privilege or obtain the private prefilled 02 from Release Engineering for the same UATC test. The earlier encrypted package is retained for that case. Restart the batch from 01. Once direct 02 succeeds, use it again on retries. Do not substitute a private file containing a different key.
 
 ### Release preparation
 
@@ -45,7 +47,7 @@ Use a new restricted folder outside Git. Never merge deliveries. Both installati
 
 Connect directly as the owner of the 23 BCO tables in the target PDB. The schema name can differ between environments. `BCO/01_create_recovery_tables.sql` needs no input. It checks the current schema and table ownership before creating the recovery tables.
 
-Only `BCO/02_adapter_config.sql` needs values for the normal batch. Before handoff, fill the four empty `q'[]'` constants for HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET. Use another Oracle delimiter if a value contains `]'`.
+For UATC BCO regression leave 02 unchanged. For production replace all four values at the top of `BCO/02_adapter_config.sql` in the private release folder. Set HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET. Keep the Oracle quoting or use a different delimiter if a value contains `]'`. Leave the resolver code unchanged. Confirm that the four assignments contain neither UATC_AUTO nor the test address. Do not commit a filled copy.
 
 Use a separate Base64-encoded 32-byte Code key per environment. Use the existing key on retries. All instances in the environment share that key. Use the HTTPS management endpoint. Protect the finished scripts, archives and logs as secrets. Disable SQL tracing and command echo.
 

@@ -1,6 +1,6 @@
--- 261221 | BCO 02 | TEMPLATE | Do not run with empty release values.
--- UATC regression uses UATC/BCO/02_adapter_config.sql from HTH-261221-UATC-BCO-SMOKE-ONLY.7z.
--- Production requires the approved production values. Never use UATC credentials in production.
+-- 261221 | BCO 02 | UATC BCO REGRESSION ONLY | No parameter entry.
+-- This file does not detect the environment. The default DSP endpoint is offline.
+-- For production, replace all four settings in a private copy before handoff.
 -- 261221 | BCO | connect as the BCO owner | 02 adapter config
 -- Dedicated connection. Run the entire file as a script. Stop the job on error.
 -- Restricted after preparation. Do not echo, trace, publish or commit filled copies.
@@ -12,12 +12,11 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
-  -- Release preparation only. Fill each empty q'[]' below before distribution.
-  -- Insert the exact approved text between [ and ]. Use another delimiter if it contains ]'.
-  c_HTH_CODE_KEY             CONSTANT VARCHAR2(4000) := q'[]';
-  c_DSP_MGMT_URL             CONSTANT VARCHAR2(4000) := q'[]';
-  c_DSP_MGMT_CLIENT_ID       CONSTANT VARCHAR2(4000) := q'[]';
-  c_DSP_MGMT_CLIENT_SECRET   CONSTANT VARCHAR2(4000) := q'[]';
+  -- UATC defaults. Keep these together. Release Engineering replaces all four outside Git for production.
+  c_HTH_CODE_KEY             VARCHAR2(4000) := q'[UATC_AUTO]';
+  c_DSP_MGMT_URL             CONSTANT VARCHAR2(4000) := q'[https://dsp-uatc-bco-smoke.invalid/dsp]';
+  c_DSP_MGMT_CLIENT_ID       VARCHAR2(4000) := q'[UATC_AUTO]';
+  c_DSP_MGMT_CLIENT_SECRET   VARCHAR2(4000) := q'[UATC_AUTO]';
   -- End of release values. No operator input.
   v_ok NUMBER;
   v_stage VARCHAR2(140) := 'prerequisites';
@@ -295,6 +294,67 @@ DECLARE
     item('DSPApi','DSP','SERVICE_URL',c_DSP_MGMT_URL);
     item('DSPApi','DSP','CHANNEL','BCO');
   END;
+  PROCEDURE resolve_inputs IS
+    auto_value CONSTANT VARCHAR2(16) := 'UATC_AUTO';
+    -- A registered row is protected by the content check above. For older or
+    -- untracked rows compare the approved UATC fingerprint before accepting it.
+    PROCEDURE load_value(p_host VARCHAR2, p_txn VARCHAR2, p_name VARCHAR2,
+                         p_prior_sha256 VARCHAR2, p_value OUT VARCHAR2) IS
+      n NUMBER;
+      tracked NUMBER;
+      digest VARCHAR2(64);
+      random_value RAW(32);
+      is_key BOOLEAN := p_name='CODE_CIPHER_KEY';
+    BEGIN
+      SELECT COUNT(*), MAX(a.PROP_VALUE), COUNT(j.RID)
+        INTO n, p_value, tracked
+        FROM DIGX_FW_CONFIG_ADAPTER_PROP_B a
+        LEFT JOIN HTH261221_FB_LOG j ON j.REC_TYPE='ADDED'
+         AND j.ITEM='DIGX_FW_CONFIG_ADAPTER_PROP_B' AND j.RID=ROWIDTOCHAR(a.ROWID)
+       WHERE a.HOST_ID=p_host AND a.TRANSACTION_TYPE=p_txn AND a.PROP_ID=p_name;
+      require_ok(n<=1, 'Duplicate adapter setting '||p_name);
+      IF n=1 THEN
+        IF v_last<2 OR v_pending<>0 OR tracked<>1 THEN
+          SELECT RAWTOHEX(STANDARD_HASH(p_value,'SHA256')) INTO digest FROM DUAL;
+          require_ok(digest=p_prior_sha256, 'Conflicting earlier UATC setting '||p_name);
+        END IF;
+        RETURN;
+      END IF;
+      require_ok(v_last<2, 'Missing previously installed adapter setting '||p_name);
+      -- Resolve the package only for a missing value. A retry requires no key generation.
+      BEGIN
+        EXECUTE IMMEDIATE 'BEGIN :bytes := SYS.DBMS_CRYPTO.RANDOMBYTES(32); END;'
+          USING OUT random_value;
+      EXCEPTION
+        WHEN OTHERS THEN
+          IF SQLCODE IN (-6550,-1031,-4043) THEN
+            RAISE_APPLICATION_ERROR(-20621, 'Cannot generate a new UATC value. Check DBMS_CRYPTO access or use the prepared private UATC 02. No adapter writes.');
+          END IF;
+          RAISE;
+      END;
+      IF is_key THEN
+        p_value := UTL_RAW.CAST_TO_VARCHAR2(UTL_ENCODE.BASE64_ENCODE(random_value));
+      ELSE
+        p_value := LOWER(RAWTOHEX(UTL_RAW.SUBSTR(random_value,1,16)));
+      END IF;
+    END;
+  BEGIN
+    v_stage := 'BCO inputs';
+    IF c_DSP_MGMT_URL='https://dsp-uatc-bco-smoke.invalid/dsp' THEN
+      require_ok(c_HTH_CODE_KEY=auto_value AND c_DSP_MGMT_CLIENT_ID=auto_value
+        AND c_DSP_MGMT_CLIENT_SECRET=auto_value, 'Incomplete UATC defaults');
+      load_value('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','CODE_CIPHER_KEY',
+        '24811A6B0098A1AFBC25FAEEDD94535FFC7E256128054B1AE45535840B7A512F', c_HTH_CODE_KEY);
+      load_value('DSPApi','DSP','APIC_CLIENT_ID',
+        '5585C783263C9DA6AF3ABC07B62457564399D74C3827AA02F9CAD340E43C6D7D', c_DSP_MGMT_CLIENT_ID);
+      load_value('DSPApi','DSP','APIC_CLIENT_SECRET',
+        '3DD24012FB896F9EFD9778D3DA1FFA0E362EC9B38787AFBEAAB7EE5A23BA6296', c_DSP_MGMT_CLIENT_SECRET);
+    ELSE
+      require_ok(c_HTH_CODE_KEY<>auto_value AND c_DSP_MGMT_CLIENT_ID<>auto_value
+        AND c_DSP_MGMT_CLIENT_SECRET<>auto_value, 'Replace all four UATC settings in the private release copy');
+    END IF;
+  END;
+
   PROCEDURE validate_inputs IS
   BEGIN
     v_stage := 'BCO inputs';
@@ -305,8 +365,7 @@ DECLARE
       CASE WHEN TRIM(c_DSP_MGMT_URL) IS NULL THEN ' DSP_MGMT_URL' END||
       CASE WHEN TRIM(c_DSP_MGMT_CLIENT_ID) IS NULL THEN ' DSP_MGMT_CLIENT_ID' END||
       CASE WHEN TRIM(c_DSP_MGMT_CLIENT_SECRET) IS NULL THEN ' DSP_MGMT_CLIENT_SECRET' END||
-      '. No adapter writes. For UATC use UATC/BCO/02_adapter_config.sql from '||
-      'HTH-261221-UATC-BCO-SMOKE-ONLY.7z. For production use the approved prepared file.');
+      '. Use the complete UATC defaults or all four approved private settings.');
     SELECT CASE WHEN USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
                  AND COUNT(*)=23 THEN 1 ELSE 0 END INTO v_ok
     FROM USER_TABLES
@@ -430,12 +489,11 @@ DECLARE
 
 BEGIN
   LOCK TABLE HTH261221_FB_LOG IN EXCLUSIVE MODE NOWAIT;
-  IF scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG WHERE REC_TYPE='CARRY'!')>0 THEN
-    LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
-  END IF;
+  LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
   inspect_journal(TRUE);
   require_ok(v_pending=0 OR 2=2,'Run BCO 02 to verify earlier adapter settings');
   require_ok(v_last>=1,'Run BCO files in numerical order from 01');
+  resolve_inputs;
   validate_inputs;
   IF v_pending=1 THEN
     UPDATE HTH261221_FB_LOG SET DATA_ID=0 WHERE REC_TYPE='INSTALLER';
@@ -450,9 +508,6 @@ BEGIN
 
   -- Record only this file's changes, in the same transaction as its completion marker.
   v_stage := '02_adapter_config snapshot';
-  IF v_carry=0 THEN
-    LOCK TABLE DIGX_FW_CONFIG_ADAPTER_PROP_B IN EXCLUSIVE MODE NOWAIT;
-  END IF;
   FOR i IN 1..1 LOOP
     EXECUTE IMMEDIATE 'INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,RID) '
       ||'SELECT ''BEFORE'', :t, ROWIDTOCHAR(ROWID) FROM '||v_tables(i) USING v_tables(i);

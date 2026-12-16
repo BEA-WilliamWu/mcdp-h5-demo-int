@@ -20,7 +20,7 @@ public final class HthApiPasswordStateRepository {
 
   private List rows(Session session, String party, String user, boolean lock) throws Exception {
     Query query = session.createSQLQuery("SELECT API_PASSWORD_STATE, API_PASSWORD_CLIENT_ID "
-        + "FROM HTH_USER_PROFILE WHERE PARTY_ID = ? AND CLOSE_ID IN (?, ?)"
+        + "FROM HTH_BEA.HTH_USER_PROFILE WHERE PARTY_ID = ? AND CLOSE_ID IN (?, ?)"
         + (lock ? " FOR UPDATE" : ""));
     query.setParameter(1, party);
     query.setParameter(2, user);
@@ -45,7 +45,7 @@ public final class HthApiPasswordStateRepository {
     if (!expected.equals(state(rows(session, party, user, true), client))) {
       throw new Exception("DIGX_CZ_HTH_API_PASSWORD_007");
     }
-    Query query = session.createSQLQuery("UPDATE HTH_USER_PROFILE SET "
+    Query query = session.createSQLQuery("UPDATE HTH_BEA.HTH_USER_PROFILE SET "
         + "API_PASSWORD_STATE = 'IN_PROGRESS', API_PASSWORD_CLIENT_ID = ?, API_PASSWORD_REQUEST_ID = ?, "
         + "API_PASSWORD_UPDATED_AT = SYSTIMESTAMP WHERE PARTY_ID = ? AND CLOSE_ID IN (?, ?) "
         + "AND API_PASSWORD_STATE = ? AND (API_PASSWORD_CLIENT_ID IS NULL OR API_PASSWORD_CLIENT_ID = ?)");
@@ -61,7 +61,7 @@ public final class HthApiPasswordStateRepository {
 
   public void finish(Session session, String party, String user, String client, String request,
       String status) throws Exception {
-    Query query = session.createSQLQuery("UPDATE HTH_USER_PROFILE SET "
+    Query query = session.createSQLQuery("UPDATE HTH_BEA.HTH_USER_PROFILE SET "
         + "API_PASSWORD_STATE = ?, API_PASSWORD_UPDATED_AT = SYSTIMESTAMP "
         + "WHERE PARTY_ID = ? AND CLOSE_ID IN (?, ?) AND API_PASSWORD_CLIENT_ID = ? "
         + "AND API_PASSWORD_REQUEST_ID = ? AND API_PASSWORD_STATE = 'IN_PROGRESS'");

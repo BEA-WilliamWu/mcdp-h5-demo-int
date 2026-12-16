@@ -176,7 +176,7 @@ public class LocalHthUserProfileRepositoryAdapter extends AbstractLocalRepositor
 			}
 
 			Query query = session.createSQLQuery(
-					"SELECT DISTINCT CLOSE_ID FROM HTH_USER_ACCESS_ACCOUNT "
+					"SELECT DISTINCT CLOSE_ID FROM HTH_BEA.HTH_USER_ACCESS_ACCOUNT "
 							+ "WHERE PARTY_ID = ? AND OBJECT_STATUS = ?");
 			query.setParameter(1, partyId);
 			query.setParameter(2, OBJECT_STATUS_ACTIVE);

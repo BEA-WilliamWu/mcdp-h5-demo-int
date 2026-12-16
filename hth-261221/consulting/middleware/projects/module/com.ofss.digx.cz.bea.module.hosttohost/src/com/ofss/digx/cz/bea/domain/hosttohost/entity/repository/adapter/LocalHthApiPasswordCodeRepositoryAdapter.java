@@ -147,7 +147,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
         isSessionOpen = true;
       }
       Query query = session.createSQLQuery(
-          "SELECT C.* FROM HTH_API_PASSWORD_CODE C "
+          "SELECT C.* FROM HTH_BEA.HTH_API_PASSWORD_CODE C "
               + "WHERE C.PARTY_ID = ? AND C.USER_NAME IN (?, ?) AND C.OBJECT_STATUS = ? "
               + "ORDER BY C.CREATION_DATE DESC, C.ID DESC",
           (String) null, HthApiPasswordCode.class);
@@ -182,7 +182,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
         isSessionOpen = true;
       }
       Query query = session.createSQLQuery(
-          "SELECT C.* FROM HTH_API_PASSWORD_CODE C "
+          "SELECT C.* FROM HTH_BEA.HTH_API_PASSWORD_CODE C "
               + "WHERE C.PARTY_ID = ? AND C.USER_NAME IN (?, ?) AND C.OBJECT_STATUS = ? "
               + "AND C.STATUS <> 'PENDING' "
               + "ORDER BY C.CREATION_DATE DESC, C.ID DESC",
@@ -251,7 +251,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public List findUsable(Session session, String partyId, String userId, String purpose) throws Exception {
     Query query = session.createSQLQuery(
-        "SELECT ID FROM HTH_API_PASSWORD_CODE "
+        "SELECT ID FROM HTH_BEA.HTH_API_PASSWORD_CODE "
             + "WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) AND PURPOSE = ? "
             + "AND STATUS = 'ACTIVE' AND OBJECT_STATUS = 'A' AND EXPIRY_TIME > SYSTIMESTAMP "
             + "AND ATTEMPT_COUNT < MAX_ATTEMPTS ORDER BY CREATION_DATE DESC");
@@ -266,7 +266,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public List findUsableCipher(Session session, String partyId, String userId, String purpose) throws Exception {
     Query query = session.createSQLQuery(
-        "SELECT ID, CODE_CIPHER FROM HTH_API_PASSWORD_CODE "
+        "SELECT ID, CODE_CIPHER FROM HTH_BEA.HTH_API_PASSWORD_CODE "
             + "WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) AND PURPOSE = ? "
             + "AND STATUS = 'ACTIVE' AND OBJECT_STATUS = 'A' AND EXPIRY_TIME > SYSTIMESTAMP "
             + "AND ATTEMPT_COUNT < MAX_ATTEMPTS ORDER BY CREATION_DATE DESC");
@@ -283,7 +283,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
     Query query = session.createSQLQuery(
         "SELECT ID, CODE_CIPHER, CASE WHEN STATUS IN ('ACTIVE', 'EXPIRED') AND EXPIRY_TIME <= SYSTIMESTAMP "
             + "AND ATTEMPT_COUNT < MAX_ATTEMPTS THEN 1 ELSE 0 END "
-            + "FROM HTH_API_PASSWORD_CODE "
+            + "FROM HTH_BEA.HTH_API_PASSWORD_CODE "
             + "WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) AND PURPOSE = ? AND OBJECT_STATUS = 'A' "
             + "AND STATUS <> 'PENDING' ORDER BY CREATION_DATE DESC, ID DESC");
     query.setParameter(1, partyId);
@@ -299,7 +299,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int recordFailedAttempt(Session session, String codeId) throws Exception {
     Query failed = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1, "
             + "STATUS = CASE WHEN ATTEMPT_COUNT + 1 >= MAX_ATTEMPTS THEN 'INVALID' "
             + "ELSE STATUS END, LAST_UPDATE_DATE = SYSDATE "
             + "WHERE ID = ? AND STATUS IN ('ACTIVE', 'EXPIRED') AND OBJECT_STATUS = 'A' "
@@ -311,7 +311,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int reserve(Session session, String requestId, String codeId, String remoteClientId) throws Exception {
     Query reserve = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = 'IN_PROGRESS', REQUEST_ID = ?, REMOTE_CLIENT_ID = ?, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = 'IN_PROGRESS', REQUEST_ID = ?, REMOTE_CLIENT_ID = ?, "
             + "LAST_UPDATE_DATE = SYSDATE WHERE ID = ? AND STATUS = 'ACTIVE' "
             + "AND EXPIRY_TIME > SYSTIMESTAMP AND OBJECT_STATUS = 'A' "
             + "AND ATTEMPT_COUNT < MAX_ATTEMPTS");
@@ -324,7 +324,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int consume(Session session, String userId, String codeId, String requestId) throws Exception {
     Query code = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = 'USED', USED_TIME = SYSTIMESTAMP, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = 'USED', USED_TIME = SYSTIMESTAMP, "
             + "LAST_UPDATED_BY = ?, LAST_UPDATE_DATE = SYSDATE WHERE ID = ? "
             + "AND STATUS = 'IN_PROGRESS' AND REQUEST_ID = ?");
     code.setParameter(1, userId);
@@ -336,7 +336,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int failReservation(Session session, String userId, String requestId, String codeId, boolean uncertain) throws Exception {
     Query code = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = ?, LAST_UPDATED_BY = ?, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = ?, LAST_UPDATED_BY = ?, "
             + "LAST_UPDATE_DATE = SYSDATE WHERE ID = ? AND STATUS = 'IN_PROGRESS' "
             + "AND REQUEST_ID = ?");
     // An unconfirmed DSP outcome must retain the reservation until reconciled.
@@ -350,7 +350,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int retirePending(Session session, String partyId, String userName, String purpose, String operator) throws Exception {
     Query query = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET OBJECT_STATUS = 'I', LAST_UPDATED_BY = ?, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET OBJECT_STATUS = 'I', LAST_UPDATED_BY = ?, "
             + "LAST_UPDATE_DATE = SYSDATE WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) "
             + "AND PURPOSE = ? AND STATUS = 'PENDING' AND OBJECT_STATUS = 'A'");
     query.setParameter(1, operator);
@@ -368,7 +368,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
     String owner = userName.endsWith(suffix)
         ? userName.substring(0, userName.length() - suffix.length()) : userName;
     Query query = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = 'INVALID', OBJECT_STATUS = 'I', "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = 'INVALID', OBJECT_STATUS = 'I', "
             + "TRANSACTION_ID = ?, LAST_UPDATED_BY = ?, LAST_UPDATE_DATE = SYSDATE "
             + "WHERE ID = ? AND PARTY_ID = ? AND USER_NAME IN (?, ?) "
             + "AND STATUS = 'PENDING' AND OBJECT_STATUS = 'A' "
@@ -386,7 +386,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public List lockForApproval(Session session, String codeId) throws Exception {
     Query lock = session.createSQLQuery(
-        "SELECT STATUS, OBJECT_STATUS FROM HTH_API_PASSWORD_CODE WHERE ID = ? FOR UPDATE");
+        "SELECT STATUS, OBJECT_STATUS FROM HTH_BEA.HTH_API_PASSWORD_CODE WHERE ID = ? FOR UPDATE");
     lock.setParameter(1, codeId);
     return lock.list();
   }
@@ -394,7 +394,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int retireActive(Session session, String operator, String partyId, String userName, String purpose) throws Exception {
     Query retire = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = 'INVALID', LAST_UPDATED_BY = ?, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = 'INVALID', LAST_UPDATED_BY = ?, "
             + "LAST_UPDATE_DATE = SYSDATE WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) "
             + "AND PURPOSE = ? AND STATUS = 'ACTIVE' AND OBJECT_STATUS = 'A'");
     retire.setParameter(1, operator);
@@ -411,7 +411,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   @Override
   public int activate(Session session, String transactionId, int expiryHours, String operator, String codeId) throws Exception {
     Query activate = session.createSQLQuery(
-        "UPDATE HTH_API_PASSWORD_CODE SET STATUS = 'ACTIVE', TRANSACTION_ID = ?, "
+        "UPDATE HTH_BEA.HTH_API_PASSWORD_CODE SET STATUS = 'ACTIVE', TRANSACTION_ID = ?, "
             + "EXPIRY_TIME = SYSTIMESTAMP + NUMTODSINTERVAL(?, 'HOUR'), LAST_UPDATED_BY = ?, "
             + "LAST_UPDATE_DATE = SYSDATE WHERE ID = ? AND STATUS = 'PENDING' "
             + "AND OBJECT_STATUS = 'A'");
@@ -423,7 +423,7 @@ public class LocalHthApiPasswordCodeRepositoryAdapter
   }
   @Override
   public List findRequest(Session session, String partyId, String userId, String purpose, String requestId) throws Exception {
-    Query query = session.createSQLQuery("SELECT STATUS, REMOTE_CLIENT_ID FROM HTH_API_PASSWORD_CODE "
+    Query query = session.createSQLQuery("SELECT STATUS, REMOTE_CLIENT_ID FROM HTH_BEA.HTH_API_PASSWORD_CODE "
         + "WHERE PARTY_ID = ? AND USER_NAME IN (?, ?) AND PURPOSE = ? AND REQUEST_ID = ?");
     query.setParameter(1, partyId);
     query.setParameter(2, userId);

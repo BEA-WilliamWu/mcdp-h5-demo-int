@@ -10,6 +10,8 @@ Use [BCO/02_adapter_config.sql](consulting/db/branch_change_history/261221_BCOHT
 
 Apply the contents of [consulting](consulting/) to the corresponding paths in the refreshed 261221 source tree. Review shared files against the target branch if it has moved since the baseline.
 
+**Database owner.** The Java queries and ORM mappings in this directory explicitly reference `HTH_BEA`. A private synonym in the BCO schema cannot redirect those references. To use private synonyms, apply the [22-file Java and ORM update](../hth-261221-synonyms/) after this directory and before building the EAR. Deploy the matching ORM configuration with the EAR.
+
 | Source repository | Revision |
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
@@ -47,7 +49,5 @@ Use SQL*Plus. To repeat the installation, use the same prepared files and start 
 The [earlier private package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z) is retained for reference. Use the numbered files in the BCO directory for this regression. Do not mix the two packages.
 
 For the earlier split BCO installation, keep all original database records. The numbered files automatically validate row contents, backups and ownership. They keep matching data and complete missing work. Changes to unrelated rows in the same block do not stop a retry. No separate check script is required. For older recorded adapter settings, the direct UATC 02 verifies the earlier test values during the first retry before fallback is enabled. Both modules support a retry from 01. An incompatible journal, a changed recorded object or a conflicting row stops execution. See [approved recovery](DBA-Runbook.md#approved-recovery-across-both-modules) for the order, including the optional BCO private synonym reversal.
-
-Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
 Archive SHA-256 is `10bebf998c511624a42790203fb2a40e42857c31127ed2169464b5905ecd5e6b`.

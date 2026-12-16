@@ -2,7 +2,7 @@
 <!-- Effective Current and Savings/Time Deposit grants; A/I status enables soft replacement. -->
 <entity-mappings xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" version="2.5">
   <entity class="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthUserAccessAccount" name="HthUserAccessAccount">
-    <table name="HTH_USER_ACCESS_ACCOUNT"/>
+    <table name="HTH_USER_ACCESS_ACCOUNT" schema="HTH_BEA"/>
     <attributes>
       <embedded-id attribute-type="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthUserAccessAccountKey" name="key">
         <attribute-override name="id"><column name="ID"/></attribute-override>

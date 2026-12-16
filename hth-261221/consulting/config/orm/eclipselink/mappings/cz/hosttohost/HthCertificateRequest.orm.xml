@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <entity-mappings xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.5" xsi:schemaLocation="http://www.eclipse.org/eclipselink/xsds/persistence/orm http://www.eclipse.org/eclipselink/xsds/eclipselink_orm_2_5.xsd">
 	<entity class="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthCertificateRequest" name="HthCertificateRequest">
-		<table name="HTH_CERTIFICATE_REQUEST"/>
+		<table name="HTH_CERTIFICATE_REQUEST" schema="HTH_BEA"/>
 		<attributes>
 			<embedded-id attribute-type="com.ofss.digx.cz.bea.domain.hosttohost.entity.HthCertificateRequestKey" name="key">
 				<attribute-override name="id">

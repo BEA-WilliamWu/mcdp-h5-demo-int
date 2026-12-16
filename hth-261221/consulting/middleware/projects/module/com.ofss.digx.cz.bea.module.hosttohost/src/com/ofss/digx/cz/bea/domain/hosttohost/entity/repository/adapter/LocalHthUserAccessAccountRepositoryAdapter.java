@@ -120,7 +120,7 @@ public class LocalHthUserAccessAccountRepositoryAdapter
       // Aggregate in the database so BCOH2H-538 does not load or expose unmasked account rows.
       Query query = session.createSQLQuery(
           "SELECT A.ACCESS_PARTY_ID, A.LINKAGE_TYPE, A.ACCOUNT_TYPE, COUNT(A.ID) "
-              + "FROM HTH_USER_ACCESS_ACCOUNT A "
+              + "FROM HTH_BEA.HTH_USER_ACCESS_ACCOUNT A "
               + "WHERE A.PARTY_ID = ? AND A.CLOSE_ID = ? AND A.OBJECT_STATUS = ? "
               + "GROUP BY A.ACCESS_PARTY_ID, A.LINKAGE_TYPE, A.ACCOUNT_TYPE");
       query.setParameter(1, partyId);
@@ -175,14 +175,14 @@ public class LocalHthUserAccessAccountRepositoryAdapter
       // against the same database view: effective user/account, account/API, API master, and the
       // enterprise HTH API assignment must all remain active.
       Query query = session.createSQLQuery(
-          "SELECT A.ID FROM HTH_USER_ACCESS_ACCOUNT A "
-              + "JOIN HTH_USER_ACCESS_ACCOUNT_API G "
+          "SELECT A.ID FROM HTH_BEA.HTH_USER_ACCESS_ACCOUNT A "
+              + "JOIN HTH_BEA.HTH_USER_ACCESS_ACCOUNT_API G "
               + "ON G.HTH_USER_ACCESS_ACCOUNT_ID = A.ID AND G.OBJECT_STATUS = ? "
-              + "JOIN HTH_API_MASTER M "
+              + "JOIN HTH_BEA.HTH_API_MASTER M "
               + "ON M.ID = G.API_MASTER_ID AND M.OBJECT_STATUS = ? "
-              + "JOIN HTH_MANAGEMENT HM "
+              + "JOIN HTH_BEA.HTH_MANAGEMENT HM "
               + "ON HM.PARTY_ID = A.PARTY_ID AND HM.OBJECT_STATUS = ? AND HM.HTH_STATUS = ? "
-              + "JOIN HTH_MANAGEMENT_API HMA "
+              + "JOIN HTH_BEA.HTH_MANAGEMENT_API HMA "
               + "ON HMA.HTH_MANAGEMENT_ID = HM.ID AND HMA.API_MASTER_ID = M.ID "
               + "AND HMA.OBJECT_STATUS = ? "
               + "WHERE A.PARTY_ID = ? AND A.CLOSE_ID = ? AND A.OBJECT_STATUS = ? "

@@ -1,4 +1,4 @@
--- 261221 | PROD | Approved full recovery only | Remove HTH tables after the DBA has withdrawn external access and synonyms
+-- 261221 | HTH owner | Approved full recovery only | Check HTH data
 -- Stop on the first failure. Keep application and batch writes suspended.
 SET ECHO OFF
 SET VERIFY OFF
@@ -8,7 +8,7 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
-  action_name VARCHAR2(20) := 'CLEANUP';
+  action_name VARCHAR2(20) := 'CHECK';
   names SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
     'HTH_API_PASSWORD_CODE', 'HTH_USER_ACCESS_ACCOUNT_API', 'HTH_USER_ACCESS_ACCOUNT',
     'HTH_USER_PROFILE', 'HTH_CERTIFICATE_REQUEST', 'HTH_CERTIFICATE',
@@ -52,17 +52,17 @@ DECLARE
       stop_run('Unrecorded or replaced table: '||t);
     END IF;
     IF action_name='CLEANUP' THEN
-      EXECUTE IMMEDIATE 'LOCK TABLE HTH_BEA.'||t||' IN EXCLUSIVE MODE NOWAIT';
+      EXECUTE IMMEDIATE 'LOCK TABLE '||t||' IN EXCLUSIVE MODE NOWAIT';
     END IF;
     IF t IN ('HTH_API_MASTER','HTH_API_URI') AND cutoff IS NOT NULL THEN
       expected := CASE WHEN t='HTH_API_MASTER' THEN 7 ELSE 4 END;
       EXECUTE IMMEDIATE 'SELECT COUNT(DISTINCT j.RID) FROM HTH261221_OBJ_LOG j '
-        ||'WHERE j.REC_TYPE=''SEED'' AND j.ITEM=:t AND EXISTS (SELECT 1 FROM HTH_BEA.'||t
+        ||'WHERE j.REC_TYPE=''SEED'' AND j.ITEM=:t AND EXISTS (SELECT 1 FROM '||t
         ||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:scn)'
         INTO cnt USING t,cutoff;
       IF cnt<>expected THEN stop_run('Changed or missing release data in '||t); END IF;
     END IF;
-    EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH_BEA.'||t INTO cnt;
+    EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||t INTO cnt;
     IF cnt<>expected THEN stop_run('Business or unexpected catalogue data in '||t); END IF;
   END;
 
@@ -80,15 +80,20 @@ BEGIN
   IF action_name IS NULL OR action_name NOT IN ('CHECK','CLEANUP') THEN
     stop_run('Set HTH_FALLBACK_MODE to CHECK or CLEANUP.');
   END IF;
-  IF SYS_CONTEXT('USERENV','SESSION_USER')<>'HTH_BEA'
-     OR SYS_CONTEXT('USERENV','CURRENT_SCHEMA')<>'HTH_BEA' THEN
-    stop_run('Connect as HTH_BEA in the correct PDB.');
+  IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA')<>SYS_CONTEXT('USERENV','SESSION_USER')
+     OR USER IN ('SYS','SYSTEM') THEN
+    RAISE_APPLICATION_ERROR(-20621,'Connect directly as the HTH table owner');
+  END IF;
+  SELECT COUNT(*) INTO n FROM USER_TABLES
+    WHERE TABLE_NAME IN ('DIGX_FW_CONFIG_ALL_O','DIGX_CZ_FW_CONFIG_ALL_O','DIGX_CM_TASK','HTH261221_FB_LOG');
+  IF n<>0 THEN
+    RAISE_APPLICATION_ERROR(-20621,'BCO tables found. Connect as the HTH table owner');
   END IF;
   IF table_id('HTH261221_OBJ_LOG') IS NULL THEN
     SELECT COUNT(*) INTO n FROM USER_OBJECTS
       WHERE OBJECT_NAME='HTH261221_OBJ_LOG' OR OBJECT_NAME IN (SELECT COLUMN_VALUE FROM TABLE(names));
     IF n<>0 THEN stop_run('Missing HTH journal with release objects present.'); END IF;
-    DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_PROD_FALLBACK|ALREADY_CLEAN');
+    DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_FALLBACK|ALREADY_CLEAN');
     RETURN;
   END IF;
   IF action_name='CLEANUP' THEN
@@ -106,7 +111,7 @@ BEGIN
     stop_run('Invalid HTH release phase or commit marker.');
   END IF;
   FOR i IN 1..names.COUNT LOOP check_table(names(i)); END LOOP;
-  IF action_name='CHECK' THEN DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_PROD_FALLBACK|CHECKED'); RETURN; END IF;
+  IF action_name='CHECK' THEN DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_FALLBACK|CHECKED'); RETURN; END IF;
 
   -- Save the catalogue SCN across Oracle implicit commits so an interrupted drop can resume.
   IF phase<>'HTH261221:CLEANUP' THEN
@@ -118,11 +123,11 @@ BEGIN
   FOR i IN 1..names.COUNT LOOP
     check_table(names(i));
     IF table_id(names(i)) IS NOT NULL THEN
-      EXECUTE IMMEDIATE 'DROP TABLE HTH_BEA.'||names(i);
+      EXECUTE IMMEDIATE 'DROP TABLE '||names(i);
     END IF;
   END LOOP;
   check_journal;
-  EXECUTE IMMEDIATE 'DROP TABLE HTH_BEA.HTH261221_OBJ_LOG';
-  DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_PROD_FALLBACK|CLEANED');
+  EXECUTE IMMEDIATE 'DROP TABLE HTH261221_OBJ_LOG';
+  DBMS_OUTPUT.PUT_LINE('HTH261221|HTH_FALLBACK|CLEANED');
 END;
 /

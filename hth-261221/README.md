@@ -8,9 +8,9 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | --- | --- |
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
-| Numbered SQL templates, recovery scripts and optional policy grants | `11f44001` |
+| Numbered SQL templates, recovery scripts and optional policy grants | `db267bff` |
 
-This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 370 files under `consulting/`.
+This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 365 files under `consulting/`.
 
 The H2H changes include the HTH transaction helper, approval and activity lists, dashboard counts, user review pages and localized quick links. Existing Inquiry remains in the baseline. HTH batch jobs ship separately.
 
@@ -28,11 +28,10 @@ Read the [DBA runbook](DBA-Runbook.md) before preparing a batch. Replace the ent
 
 | Login | Blank templates | Direct SQL files |
 | --- | --- | --- |
+| HTH table owner in UATC or production | [HTH](consulting/db/branch_change_history/261221_BCOHTH/HTH/) | 01 and 02 |
 | BCO owner | [BCO](consulting/db/branch_change_history/261221_BCOHTH/BCO/) | 01 through 07 |
-| Production HTH owner | [HTH/prod](consulting/db/branch_change_history/261221_BCOHTH/HTH/prod/) | 01 and 02 |
-| UATC HTH owner | [HTH/uatc](consulting/db/branch_change_history/261221_BCOHTH/HTH/uatc/) | 01 and 02 |
 
-Run HTH first, then BCO. Exclude all subfolders. Use only the matching environment for the optional private synonyms under BCO. Table grants are a separate DBA request.
+Connect directly as the HTH table owner in the intended PDB. The shared HTH scripts use the current schema without identifying the environment. Run HTH first, then BCO. Exclude all subfolders. Use the matching environment for the optional private synonyms and access checks under BCO. Table grants are a separate DBA request.
 
 ### UATC BCO regression test
 
@@ -42,4 +41,4 @@ The 15 December partial installation needs its original recovery procedure befor
 
 Deploy the same EAR to UATC and production. Java queries and ORM mappings use HTH table names without a schema prefix. In each database, [private synonyms in the BCO datasource schema](DBA-Runbook.md#optional-private-synonyms) map all 13 HTH tables to the environment's owner. For example, `HTH_USER_PROFILE` resolves to `BEA_HTHUAT.HTH_USER_PROFILE` in UATC and `HTH_BEA.HTH_USER_PROFILE` in production. Verify the mappings and separate table grants before testing login, user lists, approvals and Inquiry.
 
-Archive SHA-256 is `9c5fe0077d491d228a71ac185a9fcde4d991025bf2c3c54f3044e4ca26e65308`.
+Archive SHA-256 is `df800fd5d6d73c982b22d0fc80aee045041554b555b6ccd001aeb35acb38dd75`.

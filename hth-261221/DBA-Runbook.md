@@ -12,8 +12,10 @@ Use the prepared package for **one environment**. The files under `consulting/db
 
 | Order | UATC | Production | Direct files |
 |---|---|---|---|
-| 1 | `HTH/uatc/` as BEA_HTHUAT | `HTH/prod/` as HTH_BEA | 01 tables and indexes, 02 API catalogue |
+| 1 | `HTH/` as BEA_HTHUAT | `HTH/` as HTH_BEA | 01 tables and indexes, 02 API catalogue |
 | 2 | `BCO/` as the approved UATC BCO owner | `BCO/` as the approved production BCO owner | 01 through 07 below |
+
+Both environments use the same `HTH/` files. Connect directly as the HTH table owner in the intended PDB. The scripts use local table names and never select an environment. They stop if the current schema differs from the login or if they find known BCO tables. A different empty schema can still pass these checks. Confirm the connection before running the batch.
 
 | BCO file | Purpose |
 |---|---|
@@ -35,7 +37,7 @@ Release Engineering should extract the encrypted archive from the release root i
 
 Start with existing BCO and Inquiry, without a prior onboarding installation, or resume this exact version after a controlled stop. Confirm the PDB, owner names, maintenance window, stopped writes and approved backup. For an older installation use its original recovery procedure or the approved restore point first. The current BCO installer and fallback accept only the 261221-V3 journal.
 
-Use a new restricted folder outside Git. Copy BCO and only the matching HTH environment. Keep only the matching BCO check and synonym subfolders for that environment. Never merge deliveries. Fill the empty `q'[]'` constants in the two files below before handoff. Use another Oracle delimiter if the value contains `]'`. The execution account must own the BCO tables and use its own current schema. Both installation owners need CREATE TABLE and quota in their own schemas.
+Use a new restricted folder outside Git. Copy the shared HTH folder and the BCO folder. Keep only the matching BCO check and synonym subfolders for that environment. Never merge deliveries. Fill the empty `q'[]'` constants in the two files below before handoff. Use another Oracle delimiter if the value contains `]'`. The execution account must own the BCO tables and use its own current schema. Both installation owners need CREATE TABLE and quota in their own schemas.
 
 | File | Release values |
 |---|---|
@@ -82,7 +84,7 @@ Use the same EAR and ORM mappings for both environments. Each applicable datasou
 
 | Read-only file | Connection and purpose |
 |---|---|
-| `HTH/<env>/check/01_installation.sql` | HTH owner. Check the phase, 13 business tables, 7 APIs, 4 URIs and direct grants. |
+| `HTH/check/01_installation.sql` | HTH owner. Check the phase, 13 business tables, 7 APIs, 4 URIs and direct grants. |
 | `BCO/check/01_configuration.sql` | BCO owner. Show the release phase, step counts, populated adapter counts and UI switches. |
 | `BCO/check/02_bm_user_policies.sql` | BCO owner. Look up the approved users' policies. |
 | `BCO/check/03_synonyms.sql` | BCO login. Compare all 13 names and owners with the environment above. |
@@ -93,13 +95,13 @@ The BCO user list also reads HTH_USER_PROFILE. Confirm access through the actual
 
 ### Approved recovery across both modules
 
-Keep writes stopped. Use one file at a time, with approval for the target PDB. Never run a fallback folder as a batch. Use `uatc` or `prod` for `<env>`. Only include modules that were started. Stop on errors or unexpected data.
+Keep writes stopped. Use one file at a time, with approval for the target PDB. Never run a fallback folder as a batch. Only include modules that were started. Stop on errors or unexpected data.
 
 | Order | Login | Action |
 |---|---|---|
-| 1 | HTH owner | `HTH/<env>/fallback/01_check_recovery.sql` checks HTH identities, seed rows and business data. |
+| 1 | HTH owner | `HTH/fallback/01_check_recovery.sql` checks HTH identities, seed rows and business data. |
 | 2 | BCO owner | `BCO/fallback/02_restore_bco.sql` reverses the completed V3 steps and recorded BM additions. It restores original switches and removes those inserted by this release. |
 | External | BCO owner and DBA | Reconcile synonym logs and the DBA ticket. Reverse only confirmed new mappings and access. Preserve all pre-existing access. |
-| 3 | HTH owner | `HTH/<env>/fallback/03_cleanup_hth.sql` rechecks and removes the recorded release tables. |
+| 3 | HTH owner | `HTH/fallback/03_cleanup_hth.sql` rechecks and removes the recorded release tables. |
 
 Each `HTH261221_SYN|CREATED` line identifies the PDB, login, name, owner, object ID and last DDL time. If the log is unavailable or the object changed, refer the case to the DBA before removing any mapping. The recovery files issue no grants, revocations or synonym DDL. Keep the previous application package and matching ORM files for application rollback.

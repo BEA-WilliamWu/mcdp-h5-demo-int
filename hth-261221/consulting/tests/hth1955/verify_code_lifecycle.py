@@ -18,9 +18,9 @@ methods='\n'.join(method(service,n) for n in ['string','validateAndReserveCode',
 queries='\n'.join(method(adapter,n) for n in ['findUsableCipher','findLatestExpiredCipher','recordFailedAttempt','reserve','consume','failReservation','findRequest'])
 state_source=(BASE/'domain/hosttohost/entity/repository/adapter/HthApiPasswordStateRepository.java').read_text()
 state_source=state_source[state_source.index('public final class'):].replace('public final class','final class',1)
-sql=(ROOT/'consulting/db/branch_change_history/261221_BCOHTH/HTH/prod/01_create_tables.sql').read_text()
+sql=(ROOT/'consulting/db/branch_change_history/261221_BCOHTH/HTH/01_create_tables.sql').read_text()
 def table_ddl(name):
-    pattern = r"EXECUTE IMMEDIATE q'!(CREATE TABLE HTH_BEA\." + re.escape(name) + r" \(.*?\))!';"
+    pattern = r"EXECUTE IMMEDIATE q'!(CREATE TABLE " + re.escape(name) + r" \(.*?\))!';"
     match = re.search(pattern, sql, re.S)
     assert match, name
     return re.sub(r'VARCHAR2\((\d+) BYTE\)', r'VARCHAR(\1)', match[1]) + ';'
@@ -66,8 +66,14 @@ public class CodeLifecycleTest {
  static String reserve(String purpose,String code,String request) throws Exception{return service.validateAndReserveCode("PARTY","USER",purpose,code,request,"client");}
  static String status() throws java.lang.Exception{return scalar("SELECT STATUS FROM HTH_BEA.HTH_API_PASSWORD_CODE");}
  public static void main(String[] args) throws java.lang.Exception {
- db=DriverManager.getConnection(URL);db.createStatement().execute("CREATE SCHEMA HTH_BEA");db.createStatement().execute(java.nio.file.Files.readString(java.nio.file.Path.of(args[0])));
+ db=DriverManager.getConnection(URL);
+ db.createStatement().execute("CREATE SCHEMA HTH_BEA");
+ db.createStatement().execute("SET SCHEMA HTH_BEA");
+ db.createStatement().execute(java.nio.file.Files.readString(java.nio.file.Path.of(args[0])));
  db.createStatement().execute(java.nio.file.Files.readString(java.nio.file.Path.of(args[1])));
+ db.createStatement().execute("SET SCHEMA PUBLIC");
+ db.createStatement().execute("CREATE SYNONYM HTH_API_PASSWORD_CODE FOR HTH_BEA.HTH_API_PASSWORD_CODE");
+ db.createStatement().execute("CREATE SYNONYM HTH_USER_PROFILE FOR HTH_BEA.HTH_USER_PROFILE");
  for(String purpose:new String[]{"SETUP","RESET"}){
  seed(purpose,false);String request=UUID.randomUUID().toString();
  fails("DIGX_CZ_HTH_API_PASSWORD_002",()->reserve(purpose,"000000",request));

@@ -6,7 +6,7 @@
 
 **Production** requires a private release copy with all four approved parameters. The default 02 does not detect the environment. Never run the default file in production.
 
-If an earlier blank 02 stopped at `BCO inputs` for missing values, retain all four recovery tables. Retry 01–07 in the same PDB as the original owner. The missing-input error alone does not require fallback. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work.
+If an earlier 02 stopped before adapter writes due to missing inputs or a key generation permission error, retain all four recovery tables. Retry the current 01–07 in the same PDB as the original owner. These errors alone do not require fallback. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work.
 
 For a retry, run the affected module from 01 with the same prepared files. Keep the database recovery tables intact. The numbered files check the database automatically. Operators do not need a separate check script, a previous log or individual SQL statements. Use this entire release together, including the matching fallback files.
 
@@ -35,9 +35,9 @@ Table grants require a separate DBA request. When requested, create private syno
 
 ### UATC BCO regression test only
 
-Use the direct 02 with its four defaults intact. The endpoint uses the reserved `.invalid` domain. When values are absent, 02 calls `SYS.DBMS_CRYPTO.RANDOMBYTES` for a new 32-byte Code key and temporary DSP client values. The script stores them only in the database. It never grants privileges or prints the values. It verifies recorded data and recognizes the earlier private UATC values. A changed or conflicting setting stops the batch. A complete retry needs no random generation. A full fallback that removes the settings followed by a fresh install generates new values.
+Run 02 as supplied. The four offline settings require no operator input, archive extraction, key generation or additional package privilege. The DSP URL uses the reserved `.invalid` domain. The client values are test labels. The Code placeholder cannot be used as an AES key. On a new installation the HTH API password service is disabled. An existing password flag and verified settings are preserved. Unexpected values or changes to recorded data stop the batch before any overwrite.
 
-If generation explicitly fails for lack of package access, stop. No adapter writes were made by that attempt. Use an approved account privilege or obtain the private prefilled 02 from Release Engineering for the same UATC test. The earlier encrypted package is retained for that case. Restart the batch from 01. Once direct 02 succeeds, use it again on retries. Do not substitute a private file containing a different key.
+Keep HTH onboarding off for this BCO regression. Do not test Code generation, password setup or DSP operations using the offline settings. To test live HTH later, prepare a separate approved configuration change. Running 02 again preserves recorded values.
 
 ### Release preparation
 
@@ -47,9 +47,9 @@ Use a new restricted folder outside Git. Never merge deliveries. Both installati
 
 Connect directly as the owner of the 23 BCO tables in the target PDB. The schema name can differ between environments. `BCO/01_create_recovery_tables.sql` needs no input. It checks the current schema and table ownership before creating the recovery tables.
 
-For UATC BCO regression leave 02 unchanged. For production replace all four values at the top of `BCO/02_adapter_config.sql` in the private release folder. Set HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET. Keep the Oracle quoting or use a different delimiter if a value contains `]'`. Leave the resolver code unchanged. Confirm that the four assignments contain neither UATC_AUTO nor the test address. Do not commit a filled copy.
+For UATC BCO regression leave 02 unchanged. For production replace all four values at the top of `BCO/02_adapter_config.sql` in the private release folder. Set HTH_CODE_KEY, DSP_MGMT_URL, DSP_MGMT_CLIENT_ID and DSP_MGMT_CLIENT_SECRET. Keep the Oracle quoting or use a different delimiter if a value contains `]'`. Leave the resolver code unchanged. Check lines 16–19 for any remaining test labels or test address. Do not commit a filled copy.
 
-Use a separate Base64-encoded 32-byte Code key per environment. Use the existing key on retries. All instances in the environment share that key. Use the HTTPS management endpoint. Protect the finished scripts, archives and logs as secrets. Disable SQL tracing and command echo.
+For live HTH, use a separate Base64-encoded 32-byte Code key per environment. Use the existing key on retries. All instances in the environment share that key. Use the HTTPS management endpoint. Protect the finished scripts, archives and logs as secrets. Disable SQL tracing and command echo.
 
 The regular installation leaves the BCM high-risk list unchanged and does not assign BM policies to users. Keep certificate registration and authentication in scope. Review the deferred risk-list integration before BCM activation.
 

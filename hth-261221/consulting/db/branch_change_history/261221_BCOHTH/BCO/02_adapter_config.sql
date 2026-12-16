@@ -12,12 +12,15 @@ SET SERVEROUTPUT ON
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 DECLARE
-  -- UATC defaults. Keep these together. Release Engineering replaces all four outside Git for production.
-  c_HTH_CODE_KEY             VARCHAR2(4000) := q'[UATC_AUTO]';
+  -- Offline UATC values. The Code marker is deliberately not an AES key.
+  c_HTH_CODE_KEY             VARCHAR2(4000) := q'[UATC_BCO_ONLY_CODE_DISABLED]';
   c_DSP_MGMT_URL             CONSTANT VARCHAR2(4000) := q'[https://dsp-uatc-bco-smoke.invalid/dsp]';
-  c_DSP_MGMT_CLIENT_ID       VARCHAR2(4000) := q'[UATC_AUTO]';
-  c_DSP_MGMT_CLIENT_SECRET   VARCHAR2(4000) := q'[UATC_AUTO]';
+  c_DSP_MGMT_CLIENT_ID       VARCHAR2(4000) := q'[UATC_BCO_ONLY_CLIENT]';
+  c_DSP_MGMT_CLIENT_SECRET   VARCHAR2(4000) := q'[UATC_BCO_ONLY_NO_DSP_ACCESS]';
   -- End of release values. No operator input.
+  test_prefix CONSTANT VARCHAR2(20) := 'UATC_BCO_ONLY_';
+  offline_uatc CONSTANT BOOLEAN := c_DSP_MGMT_URL='https://'||'dsp-uatc-bco-smoke.invalid/dsp';
+  password_enabled VARCHAR2(4000) := 'true';
   v_ok NUMBER;
   v_stage VARCHAR2(140) := 'prerequisites';
   v_count NUMBER;
@@ -281,7 +284,7 @@ DECLARE
          'Missing or conflicting adapter setting '||p_name);
     END;
   BEGIN
-    item('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','ENABLED','true');
+    item('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','ENABLED',password_enabled);
     item('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','CODE_CIPHER_KEY',c_HTH_CODE_KEY);
     item('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','POLICY_MIN_LENGTH','8');
     item('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','POLICY_MAX_LENGTH','16');
@@ -295,63 +298,56 @@ DECLARE
     item('DSPApi','DSP','CHANNEL','BCO');
   END;
   PROCEDURE resolve_inputs IS
-    auto_value CONSTANT VARCHAR2(16) := 'UATC_AUTO';
-    -- A registered row is protected by the content check above. For older or
-    -- untracked rows compare the approved UATC fingerprint before accepting it.
-    PROCEDURE load_value(p_host VARCHAR2, p_txn VARCHAR2, p_name VARCHAR2,
-                         p_prior_sha256 VARCHAR2, p_value OUT VARCHAR2) IS
+    -- Keep verified earlier UATC values. Only absent settings use the offline defaults.
+    PROCEDURE keep_value(p_host VARCHAR2, p_txn VARCHAR2, p_name VARCHAR2,
+                         p_prior_sha256 VARCHAR2, p_value IN OUT VARCHAR2) IS
       n NUMBER;
       tracked NUMBER;
       digest VARCHAR2(64);
-      random_value RAW(32);
-      is_key BOOLEAN := p_name='CODE_CIPHER_KEY';
+      existing_value VARCHAR2(4000);
     BEGIN
       SELECT COUNT(*), MAX(a.PROP_VALUE), COUNT(j.RID)
-        INTO n, p_value, tracked
+        INTO n, existing_value, tracked
         FROM DIGX_FW_CONFIG_ADAPTER_PROP_B a
         LEFT JOIN HTH261221_FB_LOG j ON j.REC_TYPE='ADDED'
          AND j.ITEM='DIGX_FW_CONFIG_ADAPTER_PROP_B' AND j.RID=ROWIDTOCHAR(a.ROWID)
        WHERE a.HOST_ID=p_host AND a.TRANSACTION_TYPE=p_txn AND a.PROP_ID=p_name;
       require_ok(n<=1, 'Duplicate adapter setting '||p_name);
-      IF n=1 THEN
-        IF v_last<2 OR v_pending<>0 OR tracked<>1 THEN
-          SELECT RAWTOHEX(STANDARD_HASH(p_value,'SHA256')) INTO digest FROM DUAL;
-          require_ok(digest=p_prior_sha256, 'Conflicting earlier UATC setting '||p_name);
-        END IF;
+      IF n=0 THEN
+        require_ok(v_last<2, 'Missing previously installed adapter setting '||p_name);
         RETURN;
       END IF;
-      require_ok(v_last<2, 'Missing previously installed adapter setting '||p_name);
-      -- Resolve the package only for a missing value. A retry requires no key generation.
-      BEGIN
-        EXECUTE IMMEDIATE 'BEGIN :bytes := SYS.DBMS_CRYPTO.RANDOMBYTES(32); END;'
-          USING OUT random_value;
-      EXCEPTION
-        WHEN OTHERS THEN
-          IF SQLCODE IN (-6550,-1031,-4043) THEN
-            RAISE_APPLICATION_ERROR(-20621, 'Cannot generate a new UATC value. Check DBMS_CRYPTO access or use the prepared private UATC 02. No adapter writes.');
-          END IF;
-          RAISE;
-      END;
-      IF is_key THEN
-        p_value := UTL_RAW.CAST_TO_VARCHAR2(UTL_ENCODE.BASE64_ENCODE(random_value));
-      ELSE
-        p_value := LOWER(RAWTOHEX(UTL_RAW.SUBSTR(random_value,1,16)));
+      IF v_last<2 OR v_pending<>0 OR tracked<>1 THEN
+        SELECT RAWTOHEX(STANDARD_HASH(existing_value,'SHA256')) INTO digest FROM DUAL;
+        require_ok(existing_value=p_value OR digest=p_prior_sha256,
+                   'Conflicting earlier UATC setting '||p_name);
       END IF;
+      p_value := existing_value;
     END;
   BEGIN
     v_stage := 'BCO inputs';
-    IF c_DSP_MGMT_URL='https://dsp-uatc-bco-smoke.invalid/dsp' THEN
-      require_ok(c_HTH_CODE_KEY=auto_value AND c_DSP_MGMT_CLIENT_ID=auto_value
-        AND c_DSP_MGMT_CLIENT_SECRET=auto_value, 'Incomplete UATC defaults');
-      load_value('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','CODE_CIPHER_KEY',
+    IF offline_uatc THEN
+      require_ok(c_HTH_CODE_KEY=test_prefix||'CODE_DISABLED'
+        AND c_DSP_MGMT_CLIENT_ID=test_prefix||'CLIENT'
+        AND c_DSP_MGMT_CLIENT_SECRET=test_prefix||'NO_DSP_ACCESS', 'Incomplete UATC defaults');
+      keep_value('HthApiCredentialAdapterConfig','HTH_API_PASSWORD','CODE_CIPHER_KEY',
         '24811A6B0098A1AFBC25FAEEDD94535FFC7E256128054B1AE45535840B7A512F', c_HTH_CODE_KEY);
-      load_value('DSPApi','DSP','APIC_CLIENT_ID',
+      keep_value('DSPApi','DSP','APIC_CLIENT_ID',
         '5585C783263C9DA6AF3ABC07B62457564399D74C3827AA02F9CAD340E43C6D7D', c_DSP_MGMT_CLIENT_ID);
-      load_value('DSPApi','DSP','APIC_CLIENT_SECRET',
+      keep_value('DSPApi','DSP','APIC_CLIENT_SECRET',
         '3DD24012FB896F9EFD9778D3DA1FFA0E362EC9B38787AFBEAAB7EE5A23BA6296', c_DSP_MGMT_CLIENT_SECRET);
+      -- Never enable the password service on a fresh offline installation.
+      -- An existing setting belongs to the earlier installation and must not be changed.
+      SELECT NVL(MAX(PROP_VALUE),'false') INTO password_enabled
+        FROM DIGX_FW_CONFIG_ADAPTER_PROP_B
+       WHERE HOST_ID='HthApiCredentialAdapterConfig' AND TRANSACTION_TYPE='HTH_API_PASSWORD'
+         AND PROP_ID='ENABLED';
+      require_ok(password_enabled IN ('true','false'), 'Invalid earlier password flag');
     ELSE
-      require_ok(c_HTH_CODE_KEY<>auto_value AND c_DSP_MGMT_CLIENT_ID<>auto_value
-        AND c_DSP_MGMT_CLIENT_SECRET<>auto_value, 'Replace all four UATC settings in the private release copy');
+      require_ok(INSTR(c_HTH_CODE_KEY,test_prefix)=0
+        AND INSTR(c_DSP_MGMT_CLIENT_ID,test_prefix)=0 AND c_DSP_MGMT_CLIENT_ID<>'UATC_AUTO'
+        AND INSTR(c_DSP_MGMT_CLIENT_SECRET,test_prefix)=0 AND c_DSP_MGMT_CLIENT_SECRET<>'UATC_AUTO',
+        'Replace all four UATC settings in the private release copy');
     END IF;
   END;
 
@@ -466,11 +462,13 @@ DECLARE
     SELECT CASE WHEN N=0 THEN 1 ELSE 0 END INTO v_ok
     FROM (SELECT COUNT(*) N FROM DIGX_CZ_FW_CONFIG_ALL_O WHERE PREFERENCE_NAME='DayOneConfig' AND DETERMINANT_VALUE='OBDX_BU' AND PROP_ID IN ('EMAIL_DISPATCHER_ALERT_EVENTID_LIST','SMS_DISPATCHER_ALERT_EVENTID_LIST') AND REGEXP_LIKE(PROP_VALUE,'(^|,) *HTH_(API_SERVICE|USER_ACCOUNT_ACCESS|API_PASSWORD)_','i'));
     require_ok(v_ok=1, 'Dispatcher overrides');
-    SELECT CASE WHEN REGEXP_LIKE(V,'^[A-Za-z0-9+/]{43}=$','c') AND UTL_RAW.LENGTH(UTL_ENCODE.BASE64_DECODE(UTL_RAW.CAST_TO_RAW(V)))=32 THEN 1 ELSE 0 END INTO v_ok
-    FROM (SELECT c_HTH_CODE_KEY V FROM DUAL);
-    require_ok(v_ok=1, 'Code key format');
+    IF NOT (offline_uatc AND c_HTH_CODE_KEY=test_prefix||'CODE_DISABLED') THEN
+      SELECT CASE WHEN REGEXP_LIKE(V,'^[A-Za-z0-9+/]{43}=$','c') AND UTL_RAW.LENGTH(UTL_ENCODE.BASE64_DECODE(UTL_RAW.CAST_TO_RAW(V)))=32 THEN 1 ELSE 0 END INTO v_ok
+      FROM (SELECT c_HTH_CODE_KEY V FROM DUAL);
+      require_ok(v_ok=1, 'Code key format');
+    END IF;
     SELECT CASE WHEN N=0 THEN 1 ELSE 0 END INTO v_ok
-    FROM (SELECT COUNT(*) N FROM DIGX_FW_CONFIG_ADAPTER_PROP_B WHERE HOST_ID='HthApiCredentialAdapterConfig' AND TRANSACTION_TYPE='HTH_API_PASSWORD' AND (PROP_ID='ENABLED' AND NVL(LOWER(TRIM(PROP_VALUE)),'?')<>'true'));
+    FROM (SELECT COUNT(*) N FROM DIGX_FW_CONFIG_ADAPTER_PROP_B WHERE HOST_ID='HthApiCredentialAdapterConfig' AND TRANSACTION_TYPE='HTH_API_PASSWORD' AND (PROP_ID='ENABLED' AND NVL(LOWER(TRIM(PROP_VALUE)),'?')<>password_enabled));
     require_ok(v_ok=1, 'Password feature disabled');
     SELECT CASE WHEN N=0 THEN 1 ELSE 0 END INTO v_ok
     FROM (SELECT COUNT(*) N FROM DIGX_FW_CONFIG_ADAPTER_PROP_B WHERE HOST_ID='HthApiCredentialAdapterConfig' AND TRANSACTION_TYPE='HTH_API_PASSWORD' AND PROP_ID='CODE_CIPHER_KEY' AND NVL(PROP_VALUE,'?')<>c_HTH_CODE_KEY);
@@ -518,7 +516,7 @@ BEGIN
   v_stage := '02 statement 1';
   INSERT INTO DIGX_FW_CONFIG_ADAPTER_PROP_B
    (HOST_ID,TRANSACTION_TYPE,PROP_ID,PROP_VALUE,CREATED_BY,CREATION_DATE,LAST_UPDATED_BY,LAST_UPDATED_DATE,OBJECT_STATUS,OBJECT_VERSION_NUMBER)
-   SELECT 'HthApiCredentialAdapterConfig','HTH_API_PASSWORD','ENABLED','true',USER,SYSTIMESTAMP,USER,SYSTIMESTAMP,'A',1 FROM DUAL
+   SELECT 'HthApiCredentialAdapterConfig','HTH_API_PASSWORD','ENABLED',password_enabled,USER,SYSTIMESTAMP,USER,SYSTIMESTAMP,'A',1 FROM DUAL
    WHERE NOT EXISTS (SELECT 1 FROM DIGX_FW_CONFIG_ADAPTER_PROP_B
    WHERE HOST_ID='HthApiCredentialAdapterConfig' AND TRANSACTION_TYPE='HTH_API_PASSWORD' AND PROP_ID='ENABLED');
   v_stage := '02 statement 2';

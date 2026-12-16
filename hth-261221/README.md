@@ -2,9 +2,9 @@
 
 ## UATC BCO regression
 
-Use [BCO/02_adapter_config.sql](consulting/db/branch_change_history/261221_BCOHTH/BCO/02_adapter_config.sql) directly. No archive extraction or manual input is needed for the standard run. In the UATC BCO connection, run the seven [BCO files](consulting/db/branch_change_history/261221_BCOHTH/BCO/) from 01 through 07 using SQL*Plus. Exclude every subfolder. A missing-input failure in a previous 02 needs no fallback. Retain the four recovery tables and restart at 01.
+Use [BCO/02_adapter_config.sql](consulting/db/branch_change_history/261221_BCOHTH/BCO/02_adapter_config.sql) directly. No archive extraction or manual input is needed for the standard run. In the UATC BCO connection, run the seven [BCO files](consulting/db/branch_change_history/261221_BCOHTH/BCO/) from 01 through 07 using SQL*Plus. Exclude every subfolder. If a previous 02 stopped on missing inputs or a key generation permission error before writing, no fallback is needed for that error. Retain the four recovery tables and restart at 01.
 
-**UATC only.** The DSP address is offline. The database generates missing values using `SYS.DBMS_CRYPTO` and reuses verified values on retries. See the [runbook](DBA-Runbook.md#uatc-bco-regression-test-only) for permissions and the private alternative. This file does not check which environment you connected to. Production requires all four approved settings in a private copy.
+**UATC BCO regression only.** The four temporary settings are prefilled. The DSP endpoint is offline and the Code placeholder cannot encrypt or decrypt a Code. No key generation or additional package privilege is needed. See the [runbook](DBA-Runbook.md#uatc-bco-regression-test-only) for retry behavior. The script does not identify the environment. For production replace all four settings in a restricted private copy.
 
 ## Source and scope
 
@@ -15,7 +15,7 @@ Apply the contents of [consulting](consulting/) to the corresponding paths in th
 | 261221 team baseline | `2f34ad6c018ebf0c9566cda768dca4a5f688abe8` |
 | HTH integration including the H2H changes and certificate translations | `b23df8c3573528e8b3830989d9e13b3120bd6d05` |
 | Numbered SQL, recovery scripts and optional policy grants | `441a84b1` |
-| Direct UATC BCO 02 generated with `dba_pack.py --uatc-adapter` | `8560b901` |
+| Direct UATC BCO 02 generated with `dba_pack.py --uatc-adapter` | `ca89cec7` |
 
 This overlay includes the two DSP support JARs under `consulting/middleware/lib/thirdparty/`. The two HTH regression tests under `consulting/tests/hth1955/` read the relocated SQL files. Run `sha256sum -c SHA256SUMS` in Git Bash or `shasum -a 256 -c SHA256SUMS` on macOS from this directory to verify all 366 files under `consulting/`.
 
@@ -44,7 +44,7 @@ Use SQL*Plus. To repeat the installation, use the same prepared files and start 
 
 ### Legacy private UATC package
 
-The [encrypted package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z) remains available for installs that cannot generate new values. Keep it for that purpose only. A successful direct install can have a different key. Use the direct file for its retries.
+The [earlier private package](HTH-261221-UATC-BCO-SMOKE-ONLY.7z) is retained for reference. Use the numbered files in the BCO directory for this regression. Do not mix the two packages.
 
 For the earlier split BCO installation, keep all original database records. The numbered files automatically validate row contents, backups and ownership. They keep matching data and complete missing work. Changes to unrelated rows in the same block do not stop a retry. No separate check script is required. For older recorded adapter settings, the direct UATC 02 verifies the earlier test values during the first retry before fallback is enabled. Both modules support a retry from 01. An incompatible journal, a changed recorded object or a conflicting row stops execution. See [approved recovery](DBA-Runbook.md#approved-recovery-across-both-modules) for the order, including the optional BCO private synonym reversal.
 

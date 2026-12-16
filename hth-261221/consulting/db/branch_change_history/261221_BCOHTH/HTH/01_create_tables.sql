@@ -103,6 +103,38 @@ DECLARE
   END;
   -- Verify the catalogue against the same definitions used for inserts.
   -- SEED identifies owned rows. BASE_SEED identifies rows present without an ownership record.
+  -- Check each table independently so an interrupted cleanup needs only remaining tables.
+  PROCEDURE check_seed_content(t VARCHAR2) IS
+    expected NUMBER;
+    matched NUMBER;
+    predicate VARCHAR2(4000);
+  BEGIN
+    IF t='HTH_API_MASTER' THEN predicate:=q'!OBJECT_STATUS='A' AND (
+    (ID='HTH_API_ACCOUNT_ACTIVITY' AND API_CODE='ACCOUNT_ACTIVITY' AND API_NAME='Account Activity / Trans. Inquiry' AND DISPLAY_ORDER=10) OR
+    (ID='HTH_API_BALANCE_INQUIRY' AND API_CODE='BALANCE_INQUIRY' AND API_NAME='Account available Balance / Net Balance Inquiry' AND DISPLAY_ORDER=20) OR
+    (ID='HTH_API_DOWNLOAD_REPORT' AND API_CODE='DOWNLOAD_REPORT' AND API_NAME='Download Report' AND DISPLAY_ORDER=30) OR
+    (ID='HTH_API_LOCAL_PAYMENT' AND API_CODE='LOCAL_PAYMENT_INQUIRY' AND API_NAME='Local Payment Inquiry' AND DISPLAY_ORDER=40) OR
+    (ID='HTH_API_EXCHANGE_RATE' AND API_CODE='EXCHANGE_RATE_INQUIRY' AND API_NAME='Exchange rate Inquiry' AND DISPLAY_ORDER=50) OR
+    (ID='HTH_API_FX_TRANSACTION' AND API_CODE='FX_TRANSACTION_INQUIRY' AND API_NAME='FX Transaction Inquiry' AND DISPLAY_ORDER=60) OR
+    (ID='HTH_API_AUDIT_LOG' AND API_CODE='AUDIT_LOG' AND API_NAME='Audit Log' AND DISPLAY_ORDER=70))!';
+    ELSIF t='HTH_API_URI' THEN predicate:=q'!OBJECT_STATUS='A' AND (
+    (ID='55859ADBAD27D284E063525E810AEE6D' AND API_MASTER_ID='HTH_API_BALANCE_INQUIRY' AND API_URI='account/v1/balances/generic-enquiry' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9C0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_BALANCE_INQUIRY' AND API_URI='account/v1/balances/enquiry' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9D0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_AUDIT_LOG' AND API_URI='auditLog/v1/logs' AND DISPLAY_ORDER=1) OR
+    (ID='551F01330C9E0FEFE063525E810AD119' AND API_MASTER_ID='HTH_API_EXCHANGE_RATE' AND API_URI='fx/v1/getFxRate' AND DISPLAY_ORDER=1))!';
+    ELSE RAISE_APPLICATION_ERROR(-20621,'Unknown catalogue table');
+    END IF;
+    EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_OBJ_LOG
+      WHERE REC_TYPE='SEED' AND ITEM=:name!' INTO expected USING t;
+    -- Older journals have no recorded creation time. New ones also pin the exact second.
+    EXECUTE IMMEDIATE 'SELECT COUNT(DISTINCT j.RID) FROM HTH261221_OBJ_LOG j JOIN '||t||
+      q'! a ON j.RID=ROWIDTOCHAR(a.ROWID) WHERE j.REC_TYPE='SEED' AND j.ITEM=:name
+        AND a.CREATED_BY='system' AND a.LAST_UPDATED_BY='system' AND a.OBJECT_VERSION_NUMBER=1
+        AND a.CREATION_DATE=a.LAST_UPDATE_DATE
+        AND (j.OBJ_ID IS NULL OR j.OBJ_ID=ROUND((a.CREATION_DATE-DATE '2000-01-01')*86400))
+        AND !'||predicate INTO matched USING t;
+    require_ok(matched=expected,'Changed or missing release data in '||t);
+  END;
   PROCEDURE inspect_seeds(p_phase VARCHAR2, p_ready NUMBER, p_preserve OUT NUMBER) IS
     rows_found NUMBER;
     recorded NUMBER;
@@ -111,6 +143,8 @@ DECLARE
   BEGIN
     v_stage := 'API and URI recovery inventory';
     EXECUTE IMMEDIATE 'LOCK TABLE HTH_API_MASTER, HTH_API_URI IN EXCLUSIVE MODE NOWAIT';
+    check_seed_content('HTH_API_MASTER');
+    check_seed_content('HTH_API_URI');
     rows_found := scalar_count('SELECT (SELECT COUNT(*) FROM HTH_API_MASTER)
                        +(SELECT COUNT(*) FROM HTH_API_URI) FROM DUAL');
     require_ok(rows_found<=11 AND scalar_count(q'!SELECT COUNT(*) FROM (

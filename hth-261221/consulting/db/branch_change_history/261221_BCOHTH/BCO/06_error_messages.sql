@@ -32,8 +32,10 @@ DECLARE
   v_carry NUMBER := 0;
   v_added NUMBER := 0;
   v_backups NUMBER := 0;
-  -- Oracle can advance the whole block SCN when a UI switch changes. Compare the three
-  -- configuration rows directly. Only the Y/N values of the two switches may differ.
+  v_pending NUMBER;
+  -- Only rows owned by this release or captured in the three backup tables participate.
+  -- Keep the journal layout. Store a per-table content digest in two exact NUMBER fields.
+  -- The journal holds no copy of the adapter credentials.
 
 
 
@@ -51,6 +53,84 @@ DECLARE
     RETURN v_result;
   END;
 
+  PROCEDURE table_content(t VARCHAR2, save_result BOOLEAN) IS
+    backup VARCHAR2(30) := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
+      WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
+      WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
+    doc VARCHAR2(2000) := 'JSON_OBJECT(s.* RETURNING CLOB)';
+    sig VARCHAR2(64) := RPAD('0',64,'0');
+    hi NUMBER;
+    lo NUMBER;
+    n NUMBER;
+    PROCEDURE consume(query_text VARCHAR2, source_label VARCHAR2, expected NUMBER) IS
+      data_rows SYS_REFCURSOR;
+      rid VARCHAR2(18);
+      payload CLOB;
+      pos INTEGER;
+      amount INTEGER;
+      part VARCHAR2(3500);
+      rows_seen NUMBER := 0;
+    BEGIN
+      OPEN data_rows FOR query_text || q'! ORDER BY NLSSORT(j.RID,'NLS_SORT=BINARY')!';
+      LOOP
+        FETCH data_rows INTO rid,payload;
+        EXIT WHEN data_rows%NOTFOUND;
+        rows_seen:=rows_seen+1;
+        require_ok(rid IS NOT NULL AND payload IS NOT NULL,'Missing content in '||t);
+        -- Hash the entire CLOB, including long multilingual notification templates.
+        pos:=1;
+        WHILE pos<=DBMS_LOB.GETLENGTH(payload) LOOP
+          amount:=LEAST(600,DBMS_LOB.GETLENGTH(payload)-pos+1);
+          DBMS_LOB.READ(payload,amount,pos,part);
+          SELECT RAWTOHEX(STANDARD_HASH(sig||source_label||rid||':'||TO_CHAR(pos,'FM9999999990')
+                   ||':'||part,'SHA256')) INTO sig FROM DUAL;
+          pos:=pos+amount;
+        END LOOP;
+        IF DBMS_LOB.ISTEMPORARY(payload)=1 THEN DBMS_LOB.FREETEMPORARY(payload); END IF;
+      END LOOP;
+      CLOSE data_rows;
+      require_ok(rows_seen=expected,'Missing or replaced row in '||t);
+    END;
+  BEGIN
+    -- Use only the fixed release table names. Normalize only valid CM/BM switches.
+    IF t='DIGX_CZ_FW_CONFIG_ALL_O' THEN
+      doc:=q'!CASE WHEN s.PREFERENCE_NAME='DayOneConfig' AND s.DETERMINANT_VALUE='OBDX_BU'
+          AND s.PROP_ID IN ('ENABLE_HTH_CM_ONBOARDING','ENABLE_HTH_BM_ONBOARDING')
+          AND s.PROP_VALUE IN ('Y','N')
+        THEN JSON_MERGEPATCH(JSON_OBJECT(s.* RETURNING CLOB),'{"PROP_VALUE":"Y"}' RETURNING CLOB ERROR ON ERROR)
+        ELSE JSON_OBJECT(s.* RETURNING CLOB) END!';
+    END IF;
+    EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+      WHERE REC_TYPE='ADDED' AND ITEM=:t!' INTO n USING t;
+    IF n>0 THEN
+      consume('SELECT j.RID,'||doc||' FROM HTH261221_FB_LOG j JOIN '||
+        t||' s ON s.ROWID=CHARTOROWID(j.RID) WHERE j.REC_TYPE=''ADDED'' AND j.ITEM='''||t||'''','A',n);
+    END IF;
+    IF backup IS NOT NULL THEN
+      n:=scalar_count('SELECT COUNT(*) FROM '||backup);
+      IF n>0 THEN
+        consume('SELECT j.RID,JSON_OBJECT(j.* RETURNING CLOB) FROM '||backup||' j','B',n);
+        consume('SELECT j.RID,'||doc||' FROM '||backup||' j JOIN '||
+          t||' s ON s.ROWID=CHARTOROWID(j.RID)','C',n);
+      END IF;
+    END IF;
+    hi:=TO_NUMBER(SUBSTR(sig,1,30),RPAD('X',30,'X'));
+    lo:=TO_NUMBER(SUBSTR(sig,31,30),RPAD('X',30,'X'));
+    IF save_result THEN
+      EXECUTE IMMEDIATE q'!MERGE INTO HTH261221_FB_LOG j
+        USING (SELECT :name AS item, :h AS a, :l AS b FROM DUAL) v
+        ON (j.REC_TYPE='CONTENT' AND j.ITEM=v.item)
+        WHEN MATCHED THEN UPDATE SET j.OBJ_ID=v.a,j.DATA_ID=v.b
+        WHEN NOT MATCHED THEN INSERT (REC_TYPE,ITEM,OBJ_ID,DATA_ID) VALUES ('CONTENT',v.item,v.a,v.b)!'
+        USING t,hi,lo;
+      require_ok(SQL%ROWCOUNT=1,'Could not save verified content for '||t);
+    ELSE
+      EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE='CONTENT' AND ITEM=:name AND OBJ_ID=:h AND DATA_ID=:l!' INTO n USING t,hi,lo;
+      require_ok(n=1,'Changed release data or backup in '||t);
+    END IF;
+  END;
+  -- Only the Y/N values of the two switches may differ.
   PROCEDURE check_settings IS
   BEGIN
     require_ok(scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_CZCFG b
@@ -80,12 +160,10 @@ DECLARE
         'Changed earlier configuration row');
     END IF;
   END;
-  PROCEDURE inspect_journal(p_check_rows BOOLEAN) IS
+  PROCEDURE inspect_journal(p_check_rows BOOLEAN, old_format BOOLEAN DEFAULT FALSE) IS
     n NUMBER;
     touched NUMBER := 0;
-    cutoff NUMBER;
     t VARCHAR2(30);
-    backup VARCHAR2(30);
   BEGIN
     v_stage := 'BCO recovery journal';
     require_ok(USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),'Use the BCO owner directly');
@@ -122,6 +200,15 @@ DECLARE
       AND scalar_count(q'!SELECT COUNT(*) FROM (SELECT DISTINCT ITEM,RID FROM HTH261221_FB_LOG
         WHERE REC_TYPE='ADDED' AND RID IS NOT NULL AND ITEM IN
         (SELECT ITEM FROM HTH261221_FB_LOG WHERE REC_TYPE='SHARED'))!')=v_added,'Incomplete recovery inventory');
+    EXECUTE IMMEDIATE q'!SELECT OBJ_ID,NVL(DATA_ID,0) FROM HTH261221_FB_LOG
+       WHERE REC_TYPE='INSTALLER' AND ITEM='261221-V3'!' INTO n,v_pending;
+    IF old_format THEN
+      require_ok(n IS NULL AND v_pending=0 AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE='CONTENT'!')=0,'Unsupported earlier journal');
+    ELSE
+      require_ok(n=1 AND v_pending IN (0,1) AND scalar_count(q'!SELECT COUNT(*) FROM HTH261221_FB_LOG
+        WHERE REC_TYPE='CONTENT'!')=touched,'Missing content records. Run BCO 01 first');
+    END IF;
     FOR i IN 1..touched LOOP
       t := v_tables(i);
       EXECUTE IMMEDIATE q'!SELECT COUNT(*) FROM HTH261221_FB_LOG j JOIN USER_OBJECTS o
@@ -131,23 +218,8 @@ DECLARE
       require_ok(n=1,'Missing, moved or replaced '||t);
       IF p_check_rows AND t='DIGX_CZ_FW_CONFIG_ALL_O' AND v_last>=5 THEN
         check_settings;
-      ELSIF p_check_rows THEN
-        EXECUTE IMMEDIATE q'!SELECT MAX(ORA_ROWSCN) FROM HTH261221_FB_LOG
-          WHERE REC_TYPE IN ('SHARED','BM_ACCESS','UI_FLAGS') AND ITEM=:t!' INTO cutoff USING t;
-        EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''ADDED'' AND j.ITEM=:t '
-          ||'AND NOT EXISTS (SELECT 1 FROM '||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
-          INTO n USING t,cutoff;
-        require_ok(n=0,'Missing or modified release row in '||t);
-        backup := CASE t WHEN 'DIGX_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CFG'
-                         WHEN 'DIGX_CZ_FW_CONFIG_ALL_O' THEN 'HTH261221_FB_CZCFG'
-                         WHEN 'DIGX_CM_TASK' THEN 'HTH261221_FB_TASK' END;
-        IF backup IS NOT NULL THEN
-          EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM '||backup||' j WHERE NOT EXISTS (SELECT 1 FROM '
-            ||t||' s WHERE s.ROWID=CHARTOROWID(j.RID) AND s.ORA_ROWSCN<=:cut)'
-            INTO n USING cutoff;
-          require_ok(n=0,'Changed original row in '||t);
-        END IF;
       END IF;
+      IF p_check_rows AND NOT old_format THEN table_content(t,FALSE); END IF;
     END LOOP;
   END;
 
@@ -217,6 +289,7 @@ BEGIN
     LOCK TABLE DIGX_FW_ERROR_MESSAGES IN EXCLUSIVE MODE NOWAIT;
   END IF;
   inspect_journal(TRUE);
+  require_ok(v_pending=0 OR 6=2,'Run BCO 02 to verify earlier adapter settings');
   require_ok(v_last>=5,'Run BCO files in numerical order from 01');
 
   IF v_last>=6 THEN
@@ -486,6 +559,7 @@ BEGIN
       ||'SELECT ''ADDED'', :t, ROWIDTOCHAR(s.ROWID) FROM '||v_tables(i)||' s '
       ||'WHERE NOT EXISTS (SELECT 1 FROM HTH261221_FB_LOG j WHERE j.REC_TYPE=''BEFORE'' '
       ||'AND j.ITEM=:k AND j.RID=ROWIDTOCHAR(s.ROWID))' USING v_tables(i),v_tables(i);
+    table_content(v_tables(i),TRUE);
   END LOOP;
   DELETE FROM HTH261221_FB_LOG WHERE REC_TYPE='BEFORE';
   INSERT INTO HTH261221_FB_LOG(REC_TYPE,ITEM,OBJ_ID,DATA_ID)

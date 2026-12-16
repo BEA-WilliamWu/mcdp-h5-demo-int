@@ -4,7 +4,7 @@
 
 Use the prepared package for **one environment**. The SQL files under `consulting/db/branch_change_history/261221_BCOHTH/` are blank templates. Keep application writes, batch jobs and other schema changes stopped. Start in a dedicated session with no pending work. Operators enter no parameters.
 
-For a retry, run the affected module from 01 with the same prepared files. Keep the database recovery tables intact. The scripts use the database records to decide what remains. Operators can retry without reading previous SQL*Plus logs or selecting individual statements.
+For a retry, run the affected module from 01 with the same prepared files. Keep the database recovery tables intact. The numbered files check the database automatically. Operators do not need a separate check script, a previous log or individual SQL statements. Use this entire release together, including the matching fallback files.
 
 1. Use SQL*Plus with the owner shown below for each folder in the same target PDB. Run only the direct SQL files with `@filename.sql`, in ascending order, one at a time. A separate connection per file is supported.
 2. Exclude all subfolders. Never add the optional switches, synonyms, policy assignments (`BCO/policy_grants/`), checks or recovery scripts to the normal batch.
@@ -37,7 +37,7 @@ Extract the encrypted UATC archive into a new restricted directory and follow `D
 
 Confirm the PDB, owners, maintenance window, stopped writes and approved backup. The numbered BCO package accepts a fresh installation, a recorded V3 retry or the earlier split BCO installer with intact ownership and recovery records. Use a single release copy. Never combine files from different versions.
 
-Use a new restricted folder outside Git. Never merge deliveries. Both installation owners need CREATE TABLE and quota in their own schemas.
+Use a new restricted folder outside Git. Never merge deliveries. Both installation owners need CREATE TABLE and quota in their own schemas. The BCO content checks target Oracle 19c or later and use SQL/JSON with CLOB output, DBMS_LOB and STANDARD_HASH. Test the exact prepared bundle on the target Oracle patch level before production.
 
 Connect directly as the owner of the 23 BCO tables in the target PDB. The schema name can differ between environments. `BCO/01_create_recovery_tables.sql` needs no input. It checks the current schema and table ownership before creating the recovery tables.
 
@@ -66,11 +66,15 @@ BCO 01 creates HTH261221_FB_LOG, HTH261221_FB_CFG, HTH261221_FB_CZCFG and HTH261
 
 BCO remains PARTIAL after 02 until 07 succeeds. The installer rejects attempts to skip an unfinished step. A retry preserves the original backups, existing Inquiry settings and the current Y/N settings of the onboarding switches.
 
+Each committed step saves a content digest for each affected table in the existing journal. It covers the rows added by this release, the saved original values and the corresponding current rows. Long notification text is processed in full. A change to another module's row in the same block does not invalidate these records. The checks still require the original table and row identities. A deleted or changed recorded row, an altered backup or a replaced object stops the batch. Keep the journal and refer the conflict to Release Engineering.
+
+For an earlier journal without digests, BCO 01 first checks the recorded rows against the release definitions, source mappings and saved originals. Older records cannot establish every generated ID or original timestamp. Where the four private adapter settings already exist as recorded additions, the matching prepared BCO 02 must also succeed before recovery can remove them. Both checks run during the normal 01–07 retry. Never copy a new key into a retry to bypass a mismatch.
+
 ### HTH retries and ownership
 
 HTH 01 creates the HTH261221_OBJ_LOG journal, 13 business tables and ten indexes. Preserve the journal. Each committed checkpoint records the object identity. An earlier split installation can resume from a verified sequence of registered tables and their indexes. Unexpected gaps, missing ownership records and tables without a journal require review.
 
-HTH 02 checks the IDs, API codes or parent IDs, names or paths, status and display order against seven API and four URI definitions. It preserves matching rows, inserts missing entries and records ownership in the same transaction. A previously completed numbered installation must still match its recorded rows. A missing recorded row or a different definition stops the run.
+HTH 02 checks the IDs, API codes or parent IDs, names or paths, status and display order against seven API and four URI definitions. It preserves matching rows, inserts missing entries and records ownership in the same transaction. The installers and cleanup check version and audit data on owned rows. New records also capture the creation time to the second. A missing recorded row or a different definition stops the run.
 
 Matching rows found in an unfinished catalogue without row ownership are protected as BASE_SEED. The installer can complete this catalogue. A fallback preserves these rows, their tables and the journal. The read-only installation report shows the protected count.
 
@@ -125,11 +129,11 @@ The BCO user list also reads HTH_USER_PROFILE. Confirm access through the actual
 
 ### Approved recovery across both modules
 
-Keep writes stopped. Use one file at a time, with approval for the target PDB. Never run a fallback folder as a batch. Only include modules that were started. Stop on errors or unexpected data.
+Keep writes stopped. Use one file at a time, with approval for the target PDB. Never run a fallback folder as a batch. Only include modules that were started. Stop on errors or unexpected data. The restore and cleanup files perform their own checks. Each owner runs a separate transaction. A failure in one module does not undo a completed recovery in another module.
 
 | Order | Login | Action |
 |---|---|---|
-| 1 | HTH owner | `HTH/fallback/01_check_recovery.sql` checks HTH identities, seed rows and business data. It contains no removal statements. |
+| Optional | HTH owner | `HTH/fallback/01_check_recovery.sql` is a read-only preview for Release Engineering. The cleanup file repeats these checks automatically. |
 | 1a | BCO owner | If the optional synonym installer was used, run `BCO/synonyms/fallback/01_restore_private_synonyms.sql`. This removes only the recorded new private mappings. |
 | 2 | BCO owner | `BCO/fallback/02_restore_bco.sql` reverses the entire recorded BCO installation, including earlier split changes, successful retry steps and recorded BM additions. It restores original switches and removes those inserted by this release. |
 | External | BCO owner and DBA | Use the separate DBA ticket to reconcile external mappings and withdraw approved new table grants. Preserve pre-existing access. HTH cleanup stops while grants remain. |

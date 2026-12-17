@@ -182,9 +182,38 @@
 			<convert>DateTime</convert>
 	   </basic>
 	  <basic attribute-type="java.lang.Boolean" name="companyActivityLog">
-				<column name="COMPANY_ACTIVITY_LOG"/>
-				
+            <column name="COMPANY_ACTIVITY_LOG"/>
 	  </basic>
+	   <basic attribute-type="java.lang.Integer" name="itokenFailedCounter">
+	   		<column name="ITOKEN_FAILED_COUNTER"/>
+	   </basic>
+	   <basic attribute-type="java.lang.Integer" name="itokenDocLockedCounter">
+	   		<column name="ITOKEN_DOC_LOCKED_COUNTER"/>
+	   </basic>
+	   <basic attribute-type="java.lang.Integer" name="itokenDocFailedCounter">
+	   		<column name="ITOKEN_DOC_FAILED_COUNTER"/>
+	   </basic>
+      <basic attribute-type="com.ofss.fc.datatype.Date" name="itokenDocFailedDate">
+			<column name="ITOKEN_DOC_FAILED_DATE"/>
+			<convert>DateTime</convert>
+	   </basic>
+      <basic attribute-type="com.ofss.fc.datatype.Date" name="itokenDocStatusLastUpdatedDate">
+			<column name="ITOKEN_DOC_STATUS_LAST_UPDATED_DATE"/>
+			<convert>DateTime</convert>
+	   </basic>
+      <basic attribute-type="java.lang.String" name="itokenStatusLastUpdatedBy">
+        	<column name="ITOKEN_STATUS_LAST_UPDATED_BY"/>
+      </basic>
+      <transient name="userChannelType"/>
+      <transient name="closeId"/>
+      <transient name="hthAccessSetupDone"/>
+      <basic attribute-type="java.lang.Integer" name="ambushDocumentFailedCounter">
+           <column name="AMBUSH_DOCUMENT_FAILED_COUNTER"/>
+      </basic>
+      <basic attribute-type="com.ofss.fc.datatype.Date" name="ambushDocumentFailedDate">
+          <column name="AMBUSH_DOCUMENT_FAILED_DATE"/>
+          <convert>DateTime</convert>
+      </basic>
       <basic attribute-type="com.ofss.fc.datatype.Date" name="suspendTime">
             <column name="SUSPEND_TIME"/>
             <convert>DateTime</convert>
@@ -192,9 +221,6 @@
       <basic attribute-type="java.lang.String" name="suspender">
             <column name="SUSPENDER"/>
       </basic>
-      <transient name="userChannelType"/>
-      <transient name="closeId"/>
-      <transient name="hthAccessSetupDone"/>
     </attributes>
   </entity>
   <!-- Keep the eleven-column result shape without resolving any onboarding tables. -->
@@ -206,6 +232,12 @@
       join users b on a.u_name=b.u_name
       join digx_cz_um_extensiondata c on a.u_name=c.user_id
       where c.cdc_no like #partyId and a.firstname like #firstName and a.email like #emailID and a.mobileno like #mobileNo and c.user_id like #userName ESCAPE '\'
+    </query>
+  </named-native-query>
+  <named-native-query name="readHthOnboardingFlagBco">
+    <query>
+      select PROP_VALUE from DIGX_CZ_FW_CONFIG_ALL_O
+      where PREFERENCE_NAME = 'DayOneConfig' and PROP_ID = #propertyId and DETERMINANT_VALUE = #determinant
     </query>
   </named-native-query>
 </entity-mappings>

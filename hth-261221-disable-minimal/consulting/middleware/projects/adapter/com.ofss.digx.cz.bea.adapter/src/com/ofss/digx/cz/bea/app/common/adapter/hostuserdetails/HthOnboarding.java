@@ -1,17 +1,19 @@
 package com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails;
 
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import com.ofss.digx.app.adapter.AdapterFactoryConfigurator;
-import com.ofss.digx.app.adapter.IAdapterFactory;
-import com.ofss.digx.cz.bea.common.constants.CommonAdapterConstants;
-import com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants;
+import com.ofss.digx.cz.bea.common.util.BaseUtils;
+import com.ofss.digx.cz.bea.common.util.BaseUtils.BaseSessionDTO;
+import com.ofss.digx.framework.determinant.DeterminantResolver;
 import com.ofss.digx.infra.thread.ThreadAttribute;
+import com.ofss.fc.infra.das.orm.Query;
 
-/** Read the BCO portal switches before touching onboarding adapters or tables. */
+/** Read the live BCO switches before touching any HTH tables. */
 public final class HthOnboarding {
     private static final Logger LOG = Logger.getLogger(HthOnboarding.class.getName());
+    private static final String CUSTOM_CONFIG_ENTITY = "com.ofss.digx.cz.bea.domain.customconfig.entity.CustomConfig";
 
     private HthOnboarding() { }
 
@@ -22,12 +24,20 @@ public final class HthOnboarding {
     public static boolean isEnabledForPortal(boolean admin) {
         String key = admin ? "ENABLE_HTH_BM_ONBOARDING" : "ENABLE_HTH_CM_ONBOARDING";
         try {
-            IAdapterFactory factory = AdapterFactoryConfigurator.getInstance()
-                    .getAdapterFactory(CommonAdapterFactoryConstants.HOSTUSER_DETAILS_ADAPTER_FACTORY);
-            IHostUserDetailsInvocationAdapter adapter = (IHostUserDetailsInvocationAdapter)
-                    factory.getAdapter(CommonAdapterConstants.HOST_USERDETAILS_INVOCATION_ADAPTER);
-            String value = adapter.getCustomConfigUtilValue(key, "N");
-            return value != null && "Y".equalsIgnoreCase(value.trim());
+            String determinant = DeterminantResolver.getInstance().fetchDeterminantValue(CUSTOM_CONFIG_ENTITY);
+            BaseUtils sessions = BaseUtils.getInstance();
+            BaseSessionDTO handle = sessions.openSession();
+            try {
+                // QTES2 caches ordinary CustomConfigAdapter values. Read this switch on every request.
+                Query query = handle.getSession().getNamedQuery("readHthOnboardingFlagBco");
+                query.setParameter("propertyId", key);
+                query.setParameter("determinant", determinant == null || determinant.isEmpty() ? "OBDX_BU" : determinant);
+                List<?> values = query.list();
+                return values != null && values.size() == 1 && values.get(0) instanceof String
+                        && "Y".equalsIgnoreCase(((String) values.get(0)).trim());
+            } finally {
+                sessions.closeSession(handle);
+            }
         } catch (java.lang.Exception failure) {
             LOG.log(Level.WARNING, "HTH switch {0} unavailable, defaulting to off ({1})",
                     new Object[] {key, failure.getClass().getSimpleName()});

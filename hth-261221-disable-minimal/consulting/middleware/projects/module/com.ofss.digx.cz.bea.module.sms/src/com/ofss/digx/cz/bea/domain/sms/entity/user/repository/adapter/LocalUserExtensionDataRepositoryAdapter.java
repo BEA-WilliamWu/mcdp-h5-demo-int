@@ -342,6 +342,15 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 				BeaSystemOut.println("Reading extentiondata for" + userDTO.getUsername());
 			}
 
+			if (userDTO.getHomeBusinessUnit() != null && !userDTO.getHomeBusinessUnit().equals("")) {
+				criteria.add(Expression.eq("loginID", userDTO.getHomeBusinessUnit()));
+				com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Reading extentiondata for loginID" + userDTO.getHomeBusinessUnit());
+			}
+
+			if (userDTO.getTargetUnit() != null && !userDTO.getTargetUnit().equals("")) {
+				criteria.add(Expression.eq("signerID",userDTO.getTargetUnit()));
+				com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Reading extentiondata for signerID" + userDTO.getTargetUnit());
+			}
 			userExtensionList = super.executeCriteria(criteria);
 
 			String partyId = null;
@@ -476,6 +485,8 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 			}
 			
 			userExtensionList = super.executeCriteria(criteria);
+			BeaSystemOut.println("userExtensionList.isEmpty()---" + userExtensionList.isEmpty());
+			BeaSystemOut.println("userExtensionList---" + userExtensionList.size());
 		} finally {
 			if (isSessionOpen) {
 				DataAccessManager.getManager().closeSession(session);
@@ -1232,8 +1243,6 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 
 	public String fetchSelfTransferCompanyName(String accountId, String partyID) {
 		// TODO Auto-generated method stub
-
-		AuditLogMigRequestDTO request = null;
 		Query query = null;
 		BeaSystemOut.println("accountId "+ accountId);
 		Session session = DataAccessManager.getManager().fetchCurrentSession();
@@ -1268,15 +1277,10 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 		}else {
 			
 			query = session.getNamedQuery("getRelatedPartyInformation");
-
-
 			query.setParameter("partyId", partyID);
 			query.setParameter("relatedPartyId", relatedPartyID);
 
 		}
-
-
-
 		List<String> customerDataresult = query.list();
 		for (String customerContent : customerDataresult) {
 			if (customerContent != null) {

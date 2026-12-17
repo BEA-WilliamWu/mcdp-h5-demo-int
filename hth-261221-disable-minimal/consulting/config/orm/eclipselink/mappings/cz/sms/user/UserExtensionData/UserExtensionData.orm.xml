@@ -234,6 +234,19 @@
       where c.cdc_no like #partyId and a.firstname like #firstName and a.email like #emailID and a.mobileno like #mobileNo and c.user_id like #userName ESCAPE '\'
     </query>
   </named-native-query>
+  <named-native-query name="hasHthUserProfileSource">
+    <query>
+      select case when exists (
+        select 1 from all_objects
+        where object_name = 'HTH_USER_PROFILE' and object_type in ('TABLE', 'VIEW')
+      ) or exists (
+        select 1 from all_synonyms
+        where synonym_name = 'HTH_USER_PROFILE'
+          and owner in (sys_context('USERENV', 'CURRENT_SCHEMA'), 'PUBLIC')
+      ) then 1 else 0 end
+      from dual
+    </query>
+  </named-native-query>
   <named-native-query name="readHthOnboardingFlagBco">
     <query>
       select PROP_VALUE from DIGX_CZ_FW_CONFIG_ALL_O

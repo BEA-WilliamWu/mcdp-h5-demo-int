@@ -358,14 +358,15 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 					&& !userDTO.getPartyId().getValue().equals("")) {
 				partyId = userDTO.getPartyId().getValue();
 			}
-			Map<String, String> closeIdsByUserKey = HthOnboarding.isEnabled()
+			boolean includeHth = HthOnboarding.isEnabled();
+			Map<String, String> closeIdsByUserKey = includeHth || hasHthUserProfileSource(session)
 					? closeIdsByUserKey(partyId) : Collections.<String, String>emptyMap();
 			// Profile existence identifies an HTH user; effective account grants independently identify
 			// whether access setup is complete. Keeping the two lookups separate prevents false setup
 			// status when the enterprise channel exists but no account has been approved for the user.
-			Set<String> activeHthAccessCloseIds = closeIdsByUserKey.isEmpty()
-					? Collections.<String>emptySet()
-					: listActiveAccessCloseIdsIfSupported(partyId);
+			Set<String> activeHthAccessCloseIds = includeHth && !closeIdsByUserKey.isEmpty()
+					? listActiveAccessCloseIdsIfSupported(partyId)
+					: Collections.<String>emptySet();
 			for (UserExtensionData userExtensionData : userExtensionList) {
 				String userProfileKey = IHthUserProfileAdapter.userProfileKey(
 						userExtensionData.getCdcNo(), userExtensionData.getUserID());
@@ -383,6 +384,13 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 
 		return userExtensionList;
 
+	}
+
+	private boolean hasHthUserProfileSource(Session session) throws Exception {
+		// A configured source must be read even while onboarding is disabled. Lookup failures
+		// must not turn HTH users into BCO users.
+		List<?> result = session.getNamedQuery("hasHthUserProfileSource").list();
+		return ((Number) result.get(0)).intValue() == 1;
 	}
 
 	private Map<String, String> closeIdsByUserKey(String partyId) throws Exception {
@@ -619,8 +627,9 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 		// TODO Auto-generated method stub
 		List<CZUserDTO> usertListDTO = new ArrayList<CZUserDTO>();
 		Session session = DataAccessManager.getManager().fetchCurrentSession();
-		// Use a query that references only BCO tables while onboarding is off.
-		Query query = session.getNamedQuery(HthOnboarding.isEnabled() ? "listUsersData" : "listUsersDataBcoOnly");
+		boolean includeHth = HthOnboarding.isEnabled();
+		Query query = session.getNamedQuery(includeHth || hasHthUserProfileSource(session)
+				? "listUsersData" : "listUsersDataBcoOnly");
 
 		if (partyList.getParty().getValue() != null) {
 			query.setParameter("partyId", "%" + partyList.getParty().getValue() + "%");
@@ -664,6 +673,11 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 		
 		if(userListDTO != null && userListDTO.size() > 0) {
 			for (Object[] userObj : userListDTO) {
+				String closeId = (String) userObj[10];
+				if (!includeHth && closeId != null) {
+					continue;
+				}
+
 				CZUserDTO userData = new CZUserDTO();
 				UserDTO userDetails = new UserDTO();
 				String fullName = (String) userObj[0];
@@ -699,7 +713,7 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 				String email = (String) userObj[8];
 				userDetails.setEmailId(email);
 				userData.setUserChannelType((String) userObj[9]);
-				userData.setCloseId((String) userObj[10]);
+				userData.setCloseId(closeId);
 
 				userDetails.setUpdatable(true);
 				userData.setUserData(userDetails);

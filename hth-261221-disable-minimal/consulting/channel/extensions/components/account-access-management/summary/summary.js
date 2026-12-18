@@ -1,4 +1,5 @@
 define([
+    "extensions/framework/js/utils/hth-transaction-helper",
     "ojs/ojcore",
     "knockout",
     "jquery",
@@ -18,7 +19,7 @@ define([
     "ojs/ojbutton",
     "framework/elements/api/modal-window/loader",
     "framework/elements/api/page-section/loader"
-], function (oj, ko, $, ExclusionModel, HthUserAccessModel, resourceBundle) {
+], function (hthTransactionHelper, oj, ko, $, ExclusionModel, HthUserAccessModel, resourceBundle) {
     "use strict";
 
     return function viewModel(rootParams) {
@@ -202,17 +203,11 @@ define([
                 : self.nls.pageTitle.bcoUserAccess;
         };
 
-        const isBM = rootParams.dashboard.appData && rootParams.dashboard.appData.segment === "ADMIN",
-            configKey = isBM ? "ENABLE_HTH_BM_ONBOARDING" : "ENABLE_HTH_CM_ONBOARDING",
-            hthToggleRequest = ExclusionModel.fetchCustomConfiguration(configKey);
+        const hthToggleRequest = hthTransactionHelper.fetchHthToggle(rootParams.dashboard.appData && rootParams.dashboard.appData.segment);
 
-        hthToggleRequest.done(function (configData) {
-            const items = configData && configData.listCustomConfigDTO || [],
-                config = items.find(function (item) {
-                    return item.propertyId === configKey;
-                });
+        hthToggleRequest.then(function (enabled) {
+            self.isHthFeatureEnabled(enabled ? "Y" : "N");
 
-            self.isHthFeatureEnabled(config && config.propertyValue === "Y" ? "Y" : "N");
             if (self.accessLevel() === "USER" || self.accessLevel() === "USERLINKAGE") {
                 rootParams.dashboard.headerName(self.userAccessPageTitle());
             }
@@ -2830,8 +2825,8 @@ define([
 
         if (self.isHthMode()) {
             rootParams.dashboard.headerName(self.userAccessPageTitle());
-            hthToggleRequest.always(function () {
-                if (self.isHthFeatureEnabled() === "Y") {
+            hthToggleRequest.then(function (enabled) {
+                if (enabled) {
                     self.loadHthSummary();
                 } else {
                     self.hthSummaryError(self.nls.info.hthDisabled);

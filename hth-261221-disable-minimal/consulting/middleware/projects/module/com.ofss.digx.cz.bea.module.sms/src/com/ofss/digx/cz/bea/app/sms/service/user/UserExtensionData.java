@@ -1,11 +1,11 @@
 package com.ofss.digx.cz.bea.app.sms.service.user;
 
+import com.ofss.digx.cz.bea.app.sms.service.user.ext.CZUserExtensionDataExt;
 import com.ofss.digx.cz.bea.common.audit.HthOnboardingAudit;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.text.SimpleDateFormat;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -15,12 +15,8 @@ import java.util.logging.Logger;
 import java.util.prefs.Preferences;
 import java.util.stream.Collectors;
 
+import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.HthOnboarding;
 import com.ofss.digx.cz.bea.app.logger.BeaSystemOut;
-import com.ofss.digx.cz.bea.app.crm.adapter.ICRMAsserterCallAdapter;
-import com.ofss.digx.cz.bea.common.framework.crm.CRMConstants;
-import com.ofss.digx.cz.bea.common.framework.crm.CRMInputData;
-import com.ofss.digx.cz.bea.common.util.CZLocaleUtils;
-import org.apache.commons.collections4.CollectionUtils;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.*;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.ActivationLetter;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.UserIdMaintenance;
@@ -65,7 +61,6 @@ import com.ofss.digx.common.constants.CommonConstants;
 import com.ofss.digx.common.constants.UserManagementErrorConstants;
 import com.ofss.digx.core.adapter.AdapterFactory;
 import com.ofss.digx.core.adapter.alert.eventgen.IModuleToAlertAdapter;
-import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.HthOnboarding;
 import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.IHostUserDetailsInvocationAdapter;
 import com.ofss.digx.cz.bea.app.customconfig.adapter.ICustomConfigAdapter;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.LoginUserDetailsDTO;
@@ -108,10 +103,8 @@ import com.ofss.digx.cz.bea.app.sms.dto.user.UserListExtResponseDTO;
 import com.ofss.digx.cz.bea.app.sms.dto.user.UserManagementActivityLogDTO;
 import com.ofss.digx.cz.bea.app.sms.dto.user.UserPartyListDTO;
 import com.ofss.digx.cz.bea.app.sms.dto.user.UserProfUpdateActivityLogDTO;
-import com.ofss.digx.cz.bea.app.sms.dto.user.UserTokenDataDTO;
 import com.ofss.digx.cz.bea.app.sms.dto.user.ValidateUserResponseDTO;
 import com.ofss.digx.cz.bea.app.sms.service.user.ext.IUserExtensionDataExtExecutor;
-import com.ofss.digx.cz.bea.app.sms.service.user.ext.CZUserExtensionDataExt;
 import com.ofss.digx.cz.bea.app.sms.user.dto.credentials.HostCredentialsRequestDTO;
 import com.ofss.digx.cz.bea.app.sms.user.dto.credentials.HostCredentialsResponseDTO;
 import com.ofss.digx.cz.bea.common.constants.CZCommonConstants;
@@ -200,7 +193,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 	public static final String HOSTUSER_DETAILS_ADAPTER_FACTORY = "HOSTUSER_DETAILS_ADAPTER_FACTORY";
 	public static final String HOST_USERDETAILS_INVOCATION_ADAPTER = "HOST_USERDETAILS_INVOCATION_ADAPTER";
 	public static final String SUSPEND_EMAIL_REJECTION_ON_PIN_RESET_MERCHANT = "SUSPEND_EMAIL_REJECTION_ON_PIN_RESET_MERCHANT";
-
+	
 	private static final int CONSTANT_FOUR = 4;
 	private static final int CONSTANT_FIVE = 5;
 	private static final int CONSTANT_SEVEN = 7;
@@ -209,7 +202,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 	private static final String ACCOUNT_START_STR = "015";
 
 	private static final String RESET_REJECT_REMARK = "The transaction was rejected due to new application for resetting Signer PIN has been submitted by company's Authorised Person through BEA website/Branch.";
-
+	
 	/**
 	 * {@link String} key for day one Configuration.
 	 */
@@ -292,7 +285,6 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 		Interaction.begin(sessionContext);
 		com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData domain = new com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData();
 		com.ofss.digx.domain.sms.entity.user.User userDomain = new com.ofss.digx.domain.sms.entity.user.User();
-		com.ofss.digx.cz.bea.domain.sms.entity.user.UserItokenInfo userItokenDomain = new com.ofss.digx.cz.bea.domain.sms.entity.user.UserItokenInfo();
 		UserKey userKey = new UserKey();
 		try {
 			extensionExecutor.preRead(sessionContext, requestDTO);
@@ -315,8 +307,6 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			domain = assembler.toDomainObject(requestDTO);
 			UserExtensionDataKey userExtensionDataKey = new UserExtensionDataKey();
 			userExtensionDataKey.setUserExtensionKey(requestDTO.getUserExtensionKey());
-			com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData extDomain = domain.read(userExtensionDataKey);
-			requestDTO = assembler.fromDomainObject(extDomain);
 			domain = domain.read(userExtensionDataKey);
 			UserDTO channelTypeSearch = new UserDTO();
 			channelTypeSearch.setPartyId(new Party(domain.getCdcNo()));
@@ -359,29 +349,15 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				BeaSystemOut.println("UserExtensionDataResponseDTO Read :revoked logic handle end");
 			}
 			//BCOCDC-7316
-
+			
 			if(userDomain.getEmailId() != null && !userDomain.getEmailId().trim().equals("")) {
 				requestDTO.setMaskedEmailId(UserManagementUtils.getMaskedEmailID(userDomain.getEmailId()));
 			}
-
 			if (userDomain.getMobileNumber() != null && requestDTO.getMobileCode() != null
 					&& !userDomain.getMobileNumber().trim().equals("")) {
 				requestDTO.setMaskedMobileNo(UserManagementUtils
 						.getMaskedMobileNumber(requestDTO.getMobileCode() + "-" + userDomain.getMobileNumber()));
 			}
-
-			// add user Itoken info 2026-04-03 start
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println(" UserExtension get Itoken begin ");
-			UserTokenDataDTO tokenDto = new UserTokenDataDTO();
-			tokenDto = userItokenDomain.getUserItokenInfo(requestDTO.getUserExtensionKey(), extDomain);
-
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println(" UserExtension get Itoken status_ : " + tokenDto.getItokenStatus());
-			response.setUserTokenDataDTO(tokenDto);
-			// add user Itoken info 2026-04-03 end
-
-			// BCM-2549: CDC6906 - View I-Token Status on BCO
-			sendITokenViewCrm(sessionContext, requestDTO.getUserExtensionKey(), true);
-
             //BCOCDC6227 start
             String lockStatus = userDomain.getLockStatus().toString();
             String lockReason = userDomain.getLockReason();
@@ -416,40 +392,6 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
         }
 	}
 
-	private void sendITokenViewCrm(SessionContext sessionContext, String userName, boolean success) throws Exception {
-		try {
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("CZUserExtensionDataExt add crm sendCrm CDC6906 begin ,"+ sessionContext.getUserId() + " : " + userName);
-			IAdapterFactory adapterFactory = AdapterFactoryConfigurator.getInstance().getAdapterFactory(com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants.CRM_ADAPTER_FACTORY);
-			ICRMAsserterCallAdapter crmAdapter = (ICRMAsserterCallAdapter) adapterFactory.getAdapter(com.ofss.digx.cz.bea.common.constants.CommonAdapterConstants.CRM_ADAPTER);
-
-			// calling fetchCommonInfo to fill in most of the generic fields in CRMInputData, not passing serviceParameters and taskCode won't impact those generic fields
-			Preferences crmConfiguration = ConfigurationFactory.getInstance().getConfigurations("CRMConfiguration");
-			CRMInputData data = crmAdapter.fetchCommonInfo(null, "", crmConfiguration, null, sessionContext, userName);
-			data.setEventActvTypeCode(CRMConstants.CRM_EVENT_VIEW_ITOKEN_STATUS);
-
-			data.setEventStatusCode(success ? "A": "R");
-            if (sessionContext.getUserId() != null){
-                if (sessionContext.getUserId().contains("@")) {
-                    String acctNbr = sessionContext.getUserId().split("@")[1];
-                    if (acctNbr !=null){
-                        data.setAcctNbr(acctNbr);
-                        data.setUserId(sessionContext.getUserId().split("@")[0]);
-                    }
-                } else {
-                    data.setUserId(sessionContext.getUserId());
-                }
-
-            }else{
-                data.setAcctNbr(userName.split("@")[1]);
-            }
-
-
-			crmAdapter.crmInsertForRaq(data);
-		} catch (java.lang.Exception e) {
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.printErr(e);
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("CZUserExtensionDataExt CRMAsserter.crmInsertData( crm" + e);
-		}
-	}
 
 //	public UserIdMaintenanceRequestDTO buildUserIdMaintenanceRequestDTO(UserExtensionDataDTO requestDTO) {
 //
@@ -679,24 +621,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					BeaSystemOut.println("update bypassFlag from enable to disable");
 				}
 			}
-
-            String preDocId = domain.getDocumentID();
-            String preDocType = domain.getDocumentType();
-            String preDocCountry = domain.getDocumentCountry();
-            String signerId = domain.getSignerID();
-            com.ofss.digx.infra.thread.ThreadAttribute.set("preDocId",preDocId);
-            com.ofss.digx.infra.thread.ThreadAttribute.set("preDocType",preDocType);
-            com.ofss.digx.infra.thread.ThreadAttribute.set("preDocCountry",preDocCountry);
-            if (StringUtils.isEmpty(signerId)){
-                com.ofss.digx.infra.thread.ThreadAttribute.set("signerIdIsEmpty",true);
-                com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("signerId is empty");
-            }else {
-                com.ofss.digx.infra.thread.ThreadAttribute.set("signerIdIsEmpty",false);
-            }
-            com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("before modification DocumentID: " + preDocId);
-            com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("before modification DocumentType: " + preDocType);
-            com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("before modification DocumentCountry: " + preDocCountry);
-
+						
 			String loginPinReferenceNoFromDomain = null;
 			String loginHoldReasonFromDomain = null;
 			String loginPinStatusFromDomain = null;
@@ -770,12 +695,11 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					String signerPinReferenceNo = domain.getSignerPinReferenceNo();
 					String signerPinStatus = domain.getSignerPinstatus();
 					String signerPinStatusRequest = requestDTO.getSignerPinstatus();
-
 					//BM  add new singer
-					BeaSystemOut.println("signerPinReferenceNoRequest: " + signerPinReferenceNoRequest);
-					BeaSystemOut.println("signerPinReferenceNo: " + signerPinReferenceNo);
-					BeaSystemOut.println("signerPinStatus: " + signerPinStatus);
-					BeaSystemOut.println("signerPinStatusRequest: " + signerPinStatusRequest);
+					System.out.println("signerPinReferenceNoRequest: " + signerPinReferenceNoRequest);
+					System.out.println("signerPinReferenceNo: " + signerPinReferenceNo);
+					System.out.println("signerPinStatus: " + signerPinStatus);
+					System.out.println("signerPinStatusRequest: " + signerPinStatusRequest);
 
 
 					if (domain.getSignerPinReferenceNo() != null
@@ -787,7 +711,6 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 								signerPinStatusRequest.equalsIgnoreCase("Normal")){
 							domain.setForceChangeSigner("Y");
 						}
-						// BM  active the signer pin
 					} else {
 						if(domain.getMigtationStatus() != null && domain.getMigtationStatus().equals("N")) {
 							BeaSystemOut.println("** Migrated user and new signer pin ref no mapped");
@@ -1542,11 +1465,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				}
 				if (domain.getSignerPinReferenceNo() != null) {
 					domain.setSignerPinType("N");
-
-					//CDCODC-8137
-					//create default value is Y
 					domain.setForceChangeSigner("Y");// during create signer pin is numeric & must be changed
-					//CDCODC-8137
 				}
 
 				/**
@@ -3495,7 +3414,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			String cdcId = customConfigAdapter.getConfiguationDetails("DayOneConfig", "MERCHANT_ACCOUNT_ID",
 					"01551468009999");
 			
-			if(cdcId.equals(partyID)) {
+			if(cdcId.equals(partyID) && (mobNumUpdated || emailIdUpdated)) {
 				
 				BeaSystemOut.println("##Updating MerchantUserMaintenance userId: " + userDetailsUpdationDTO.getUserId() + "@" + cdcId);
 				IAdapterFactory validateUserDetailsAdapterFactory = AdapterFactoryConfigurator.getInstance()
@@ -4508,7 +4427,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			abstractBusinessPolicy.validate();
 			BeaSystemOut.println("Entering UserExtensionData selfServChangeSignerPin validate: true");
 			BeaSystemOut.println("Entering UserExtensionData selfServChangeSignerPin requestDTO: SelfChangeSignerPin:"+requestDTO.getSelfChangeSignerPin());
-
+				
 			if (domain != null && domain.getCdcNo() != null) {
 				domain.setSignerPinstatus(LOGIN_PIN_STATUS_INACTIVE);
 				domain.setSignerHoldStatus(LOGIN_HOLD_STATUS_NO_ACTIVITY_ALLOWED);
@@ -4516,7 +4435,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				domain.setForceChangeSigner("N");
 				domain.setLastUpdatedDate(new Date());
 				domain.update(domain);
-
+				
 				String transactionId = (String) com.ofss.fc.infra.thread.ThreadAttribute.get(com.ofss.fc.infra.thread.ThreadAttribute.TRANSACTION_REFERENCE_NO);
 				ResetUserPinRecord record = new ResetUserPinRecord();
 				ResetUserPinRecordKey recordKey = new ResetUserPinRecordKey();
@@ -4532,7 +4451,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					record.update(record);
 					BeaSystemOut.println("Entering UserExtensionData selfServChangeSignerPin ResetUserPinRecord:"+SerializationUtils.toJsonString(record));
 				}
-
+				
 				IAdapterFactory hostUserDetailsAdapterFactory = AdapterFactoryConfigurator.getInstance().getAdapterFactory(
 	            		com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants.HOSTUSER_DETAILS_ADAPTER_FACTORY);
 	            IHostUserDetailsInvocationAdapter hostuserDetailsAdapter = (IHostUserDetailsInvocationAdapter) hostUserDetailsAdapterFactory
@@ -4559,7 +4478,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				BeaSystemOut.println("Entering UserExtensionData FMO  selfServForgotSignerPin requestDTO " + requestDTO);
 				adapter.callFMOHelper(sessionContext, "MT_N_UUS_SPR", requestDTO, true);
 			}
-
+			
 			extensionExecutor.postUpdate(sessionContext, requestDTO, transactionStatus);
 		} catch (Exception e) {
 			fillTransactionStatus(transactionStatus, e);
@@ -4580,8 +4499,8 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 		}
 		return transactionStatus;
 	}
-
-	private void rejectOtherPendingRecord(SessionContext sessionContext, String partyId, String currentUserId, IHostUserDetailsInvocationAdapter hostuserDetailsAdapter,
+	
+	private void rejectOtherPendingRecord(SessionContext sessionContext, String partyId, String currentUserId, IHostUserDetailsInvocationAdapter hostuserDetailsAdapter, 
 			List<Object[]> transactionList, ResetUserPinRecord record, String transactionId){
 		if (transactionList != null && !transactionList.isEmpty()) {
         	for(Object[] item : transactionList) {
@@ -4593,7 +4512,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
     						+", pendingTransactionId="+pendingTransactionId+", approveStatus="+approveStatus);
 	        		if (currentUserId.equals(transactionUserID)
 	        				&& pendingTransactionId.equals(record.getResetUserPinRecordKey().getKey()) && !transactionId.equals(pendingTransactionId)
-	        				&& (ApprovalStatus.PENDING_APPROVAL==ApprovalStatus.fromValue(approveStatus)
+	        				&& (ApprovalStatus.PENDING_APPROVAL==ApprovalStatus.fromValue(approveStatus) 
 	        				|| (ApprovalStatus.APPROVED==ApprovalStatus.fromValue(approveStatus) && Arrays.asList("PENDING_MODIFICATION", "MODIFIED", "EFFECTIVE").contains(record.getResetStatus())))) {
 						try {
 							BeaSystemOut.println("UserExtensionData rejectOtherSignerPinPendingTransaction userDataDTO.UserID: " + transactionUserID);
@@ -4625,7 +4544,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			}
 		}
 	}
-
+	
 	@Override
 	public SelfServChangeSignerPinResponseDTO getSelfServChangeSignerPinPending(SessionContext sessionContext, UserExtensionDataDTO requestDTO) throws Exception {
 		if (logger.isLoggable(Level.FINE)) {
@@ -4633,7 +4552,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					"", THIS_COMPONENT_NAME));
 		}
 		super.checkAccessPolicy("com.ofss.digx.cz.bea.app.sms.service.user.UserExtensionData.read", sessionContext, requestDTO);
-
+		
 		TransactionStatus transactionStatus = fetchTransactionStatus();
 		Interaction.begin(sessionContext);
 
@@ -4656,7 +4575,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			String currentUserId = userDtls[0];
 			String partyId = userDtls[1];
 			BeaSystemOut.println("UserExtensionData getSelfServChangeSignerPinPending, partyId=" + partyId + ", currentUserId=" + currentUserId);
-
+			
 			ResetUserPinRecord resetUserPinRecord = new ResetUserPinRecord();
 			Predicate<ResetUserPinRecord> rejectFilter = u -> ("REJECTED".equals(u.getWorkflowStatus()));
 			Predicate<ResetUserPinRecord> notActiveFilter = u -> !Arrays.asList("EFFECTIVE","MODIFIED").contains(u.getResetStatus());
@@ -4710,7 +4629,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			AbstractBusinessPolicy abstractBusinessPolicy = bpfact.getBusinesPolicyInstance("com.ofss.digx.cz.bea.app.sms.service.user.UserExtensionData.selfServChangeSignerPin", policyDTO);
 			abstractBusinessPolicy.validate();
 			BeaSystemOut.println("Entering UserExtensionData validateSelfServChangeSignerPin validate: true");
-
+		
 		} catch (Exception e) {
 			fillTransactionStatus(transactionStatus, e);
 			logger.log(Level.SEVERE, formatter.formatMessage("Exception from validateSelfServChangeSignerPin() for requestDTO '%s' in class %s",
@@ -4769,7 +4688,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			AbstractBusinessPolicy resetSignerPinBusinessPolicy = bpfactReset.getBusinesPolicyInstance("com.ofss.digx.cz.bea.app.sms.service.user.UserExtensionData.resetSignerPinByUser", resetSignerPinBusinessPolicyDTO);
 			resetSignerPinBusinessPolicy.validate();
 			BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser.validateResetSignerPinByUser validate: true");
-
+		
 			CheckLoginPinDTO4CDCRequestDto checkLoginPinDTO4CDCRequestDto = new CheckLoginPinDTO4CDCRequestDto();
 			checkLoginPinDTO4CDCRequestDto.setAcctNo(requestDTO.getAcctNo4CheckLoginPin());
 			checkLoginPinDTO4CDCRequestDto.setActPwd(requestDTO.getActPwd4CheckLoginPin());
@@ -4779,14 +4698,14 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			boolean isCCBSignerPinValidated = false;
 			if(domain.getSignerID()!=null && (domain.getMigtationStatus()!= null && domain.getMigtationStatus().equals("S")) && getOffshoreDevFlag()) {
 				BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser Migrated user case for resetSignerPinByUser");
-				checkLoginPinDTO4CDCRequestDto.setIsSignerPinCheckRequired(true);
-
+				checkLoginPinDTO4CDCRequestDto.setIsSignerPinCheckRequired(true); 
+			
 				IAdapterFactory hostUserDetailsAdapterFactory = AdapterFactoryConfigurator.getInstance().getAdapterFactory(
 						com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants.HOSTUSER_DETAILS_ADAPTER_FACTORY);
 				IHostUserDetailsInvocationAdapter hostuserDetailsAdapter = (IHostUserDetailsInvocationAdapter) hostUserDetailsAdapterFactory
 						.getAdapter(com.ofss.digx.cz.bea.common.constants.CommonAdapterConstants.HOST_USERDETAILS_INVOCATION_ADAPTER);
-
-				CheckLoginPinDTO4CDCResponseDto checkLoginPinDTO4CDC = hostuserDetailsAdapter.checkLoginPin4CDC(sessionContext, checkLoginPinDTO4CDCRequestDto);
+				
+				CheckLoginPinDTO4CDCResponseDto checkLoginPinDTO4CDC = hostuserDetailsAdapter.checkLoginPin4CDC(sessionContext, checkLoginPinDTO4CDCRequestDto);	
 				if (checkLoginPinDTO4CDC.getResult().equals("1")) {
 					BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser Result = 1 for Migrated user case for resetSignerPinByUser");
 					isCCBSignerPinValidated=true;
@@ -4795,14 +4714,14 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser Non-Migrated user case for resetSignerPinByUser");
 				isCCBSignerPinValidated=true;
 			}
-			if(isCCBSignerPinValidated) {
-
+			if(isCCBSignerPinValidated) {	
+				
 				SelfResetSignerPinAssembler resetSignerPinAssembler = new SelfResetSignerPinAssembler();
 				HostCredentialsRequestDTO hostCredentialsRequestDTO = resetSignerPinAssembler.fromDomainObjectRequestDTO(requestDTO);
 				IHostCredentialsAdapter hostAdapter = ExtxfaceAdapterFactory.getInstance().getAdapter(IHostCredentialsAdapter.class,
 						"changeCredentials", DeterminantType.Enterprise);
 				HostCredentialsResponseDTO credentialResponse = hostAdapter.changeCredentials(hostCredentialsRequestDTO);
-
+				
 				BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser credentialResponse:"+SerializationUtils.toJsonString(credentialResponse));
 				if (credentialResponse != null && credentialResponse.getPasswordValidationRepsonseDTO() != null
 						&& credentialResponse.getPasswordValidationRepsonseDTO().isVerificationStatus()) {
@@ -4814,7 +4733,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					if (userDTO != null) {
 						role = userDTO.getUserGroups().get(0);
 					}
-
+					
 					com.ofss.digx.app.sms.service.user.password.policy.PasswordPolicy policyService = new com.ofss.digx.app.sms.service.user.password.policy.PasswordPolicy();
 					com.ofss.digx.app.sms.dto.user.password.PasswordPolicyResponseDTO passwordPolicyResponse = policyService.fetchPasswordPolicy(sessionContext, role);
 					BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser passwordPolicyResponse:"+SerializationUtils.toJsonString(passwordPolicyResponse));
@@ -4829,7 +4748,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						domain.setSignerHoldStatus(LOGIN_HOLD_STATUS_NO_ACTIVITY_ALLOWED);
 						domain.setSignerHoldReason("Others");
 						domain.update(domain);
-
+						
 						ResetUserPinRecord record = new ResetUserPinRecord();
 						record = record.listApprovedResetUserPinRecord(domain.getCdcNo(), domain.getUserID());
 						if(record != null && record.getResetUserPinRecordKey().getKey() != null) {
@@ -4840,7 +4759,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 							record.setEffectiveTime(new Date(new Date().plusDays(1).toString("yyyy-MM-dd")+" 07:00:00","yyyy-MM-dd HH:mm:ss"));
 							record.update(record);
 							BeaSystemOut.println("Entering UserExtensionData resetSignerPinByUser ResetUserPinRecord:"+SerializationUtils.toJsonString(record));
-
+							
 							String txnId = record.getResetUserPinRecordKey().getKey();
 							List<ResetUserPinRecord> otherApprovalPendingRecords = record.listPendingResetUserPinRecordList(domain.getCdcNo(), domain.getUserID(), Arrays.asList("PENDING_APPROVAL","APPROVED"));
 							Optional.ofNullable(otherApprovalPendingRecords).orElse(Collections.emptyList()).stream()
@@ -4861,7 +4780,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 									}
 								});
 						}
-
+						
 						//send notification
 						Map<String,Object> parameterMap = new HashMap<String, Object>();
 						parameterMap.put("userId", record.getUserId());
@@ -4920,7 +4839,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				com.ofss.digx.common.constants.CommonConstants.DAY_ONE_CONFIG, "SIGNER_OFFSHORE_DEV", "false");
 		return Boolean.parseBoolean(flag);
 	}
-
+	
 	//BCOCDC-6825 start
 	private void sendSuccessResetSignerPinNotifications(Map<String,Object> parameterMap) throws Exception {
 		try {
@@ -4943,7 +4862,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				return;
 			}
             BeaSystemOut.println("UserExtensionData sendSuccessResetSignerPinNotifications userId= " + userId);
-
+			
 			com.ofss.digx.domain.sms.entity.user.User userDomain = new com.ofss.digx.domain.sms.entity.user.User();
 			UserKey userKey = new UserKey();
 			userKey.setUserId(userId);
@@ -4955,8 +4874,8 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			}
 			String userMobileNumber = userDomain.getMobileNumber();
 			BeaSystemOut.println("UserExtensionData sendSuccessResetSignerPinNotifications userMobileNumber= " + userMobileNumber);
-
-
+			
+			
             // get companyEmail
 			if (StringUtils.isBlank(userPartyId)) {
 				BeaSystemOut.println(
@@ -4964,14 +4883,14 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				return;
 			}
             BeaSystemOut.println("UserExtensionData sendSuccessResetSignerPinNotifications userPartyId= " + userPartyId);
-
+            
             String resetSignerPinAccountNumber = getFormatAccountNumber(CZAccountHelper.formatExtAccountNumber(userPartyId));
             BeaSystemOut.println("UserExtensionData sendSuccessResetSignerPinNotifications resetSignerPinAccountNumber= " + resetSignerPinAccountNumber);
             String companyEmail = getCompanyEmail(userPartyId);
             if (StringUtils.isNotBlank(companyEmail)) {
                 sendEmailSet.add(companyEmail);
 			}
-
+			
 			String userName = getUsernameFromUserId(userId);
             BeaSystemOut.println("UserExtensionData sendSuccessResetSignerPinNotifications userName= " + userName);
 
@@ -4980,7 +4899,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			if (CollectionUtils.isNotEmpty(sendEmailSet) ) {
                 sendEmailEvent(userPartyId,userName,UserExtensionDataConstants.USER_SUCCESS_RESET_SIGNER_PIN_EMAIL_EVENT,sendEmailSet,resetSignerPinAccountNumber);
 			}
-
+			
         	//send user SMS
 			if (StringUtils.isNotBlank(userMobileNumber)) {
                 sendMobileNumberEvent(userId,userPartyId,userMobileNumber,UserExtensionDataConstants.USER_SUCCESS_RESET_SIGNER_PIN_SMS_EVENT,approveTime);
@@ -4989,8 +4908,8 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			BeaSystemOut.printErr(e);
 		}
 	}
-
-
+	
+    
     private String getFormatAccountNumber(String accountNumber) throws Exception {
     	BeaSystemOut.println("UserExtensionData getFormatAccountNumber start accountNumber= " + accountNumber);
         String formatAccountNumber = accountNumber;
@@ -5007,7 +4926,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
         BeaSystemOut.println("UserExtensionData getFormatAccountNumber end accountNumber= " + accountNumber);
     	return formatAccountNumber;
     }
-
+    
     private String getCompanyEmail(String userPartyId) throws Exception{
         String companyEmail = null;
         if (StringUtils.isNotBlank(userPartyId)) {
@@ -5025,7 +4944,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
                 "UserExtensionData sendSubmittedNotifications companyEmail= " + companyEmail);
         return companyEmail;
     }
-
+    
 	private String getUsernameFromUserId(String userId) {
 		if (StringUtils.isBlank(userId)) {
 			return "";
@@ -5037,7 +4956,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 	        return userId;
 	    }
 	}
-
+	
 	private void sendEmailEvent(String userPartyId,String userName,String emailEventCode,Set<String> sendEmailSet,String resetSignerPinAccountNumber) throws Exception{
 		BeaSystemOut.println("UserExtensionData sendEmailEvent parameter userPartyId= "+userPartyId+",userName="+userName+",emailEventCode="+emailEventCode+",sendEmailSet="+SerializationUtils.toJsonString(sendEmailSet)+",resetSignerPinAccountNumber="+resetSignerPinAccountNumber);
 		IModuleToAlertAdapter alertAdapter = AdapterFactory.getInstance().getAdapter(IModuleToAlertAdapter.class);
@@ -5071,7 +4990,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
             BeaSystemOut.println("UserExtensionData sendEmailEvent:send email ok ");
         }
 	}
-
+	
 	private void sendMobileNumberEvent(String userId,String userPartyId,String mobileNumber,String smsEventCode,Date approveTime) throws Exception{
 		BeaSystemOut.println("UserExtensionData sendMobileNumberEvent:ready to send SMS : parameters userPartyId="+userPartyId +",mobileNumber="+mobileNumber+",smsEventCode="+smsEventCode);
 
@@ -5148,7 +5067,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			ResetUserPinRecord record = new ResetUserPinRecord();
 			List<ResetUserPinRecord> recordList = record.listPendingResetUserPinRecordListAll();
 			BeaSystemOut.println("UserExtensionData effectiveUserResetPin resetUserPinRecord=" + SerializationUtils.toJsonString(recordList));
-
+			
 			Predicate<ResetUserPinRecord> pendingWorkflowFilter = u -> ("PENDING_APPROVAL".equals(u.getWorkflowStatus()));
 			Predicate<ResetUserPinRecord> pendingResetFilter = u -> (u.getResetStatus() == null || "PENDING_MODIFICATION".equals(u.getResetStatus()));
 			List<ResetUserPinRecord> pendingRecordList =
@@ -5156,14 +5075,14 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						.filter(pendingWorkflowFilter.or(pendingResetFilter))
 						.filter(u -> ("Y".equals(u.getStatus())))
 						.collect(Collectors.toList());
-
+			
 			Predicate<ResetUserPinRecord> rejectWorkflowFilter = u -> ("REJECTED".equals(u.getWorkflowStatus()));
 			List<ResetUserPinRecord> rejectRecordList =
 					Optional.ofNullable(recordList).orElse(Collections.emptyList()).stream()
 						.filter(rejectWorkflowFilter)
 						.filter(u -> ("Y".equals(u.getStatus())))
 						.collect(Collectors.toList());
-
+			
 			//modified APPROVED & MODIFIED
 			Predicate<ResetUserPinRecord> modifiedWorkflowFilter = u -> ("APPROVED".equals(u.getWorkflowStatus()));
 			Predicate<ResetUserPinRecord> modifiedResetFilter = u -> ("MODIFIED".equals(u.getResetStatus()));
@@ -5213,7 +5132,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 					}
 				});
 
-
+			
 			IAdapterFactory hostUserDetailsAdapterFactory = AdapterFactoryConfigurator.getInstance().getAdapterFactory(
             		com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants.HOSTUSER_DETAILS_ADAPTER_FACTORY);
             IHostUserDetailsInvocationAdapter hostuserDetailsAdapter = (IHostUserDetailsInvocationAdapter) hostUserDetailsAdapterFactory
@@ -5229,7 +5148,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						updateRecord = updateRecord.read(updateRecordKey);
 						final String recordUserId = updateRecord.getUserId();
 						final String recordTransactionId = updateRecord.getResetUserPinRecordKey().getKey();
-
+						
 						boolean rejectFlag = false;
 						List<Object[]> transactionList = hostuserDetailsAdapter.listChangeSignerPinPendingTransactions(updateRecord.getPartyId());
 						if (transactionList != null && !transactionList.isEmpty()) {
@@ -5238,7 +5157,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 				        			String transactionUserID = String.valueOf(item[0]);
 				        			String transactionId = String.valueOf(item[1]);
 				        			String approveStatus = String.valueOf(item[2]);
-				        			if(transactionId.equals(recordTransactionId) && (transactionUserID.equals(recordUserId))
+				        			if(transactionId.equals(recordTransactionId) && (transactionUserID.equals(recordUserId)) 
 				        					&& ApprovalStatus.REJECTED==ApprovalStatus.fromValue(approveStatus)) {
 				        				rejectFlag = true;
 				        				break;
@@ -5257,8 +5176,8 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						BeaSystemOut.printErr(e);
 					}
             	});
-
-
+            
+            
 			//set invalid for others
 			Optional.ofNullable(rejectRecordList).orElse(Collections.emptyList()).stream()
 				.map(u -> u.getResetUserPinRecordKey().getKey())
@@ -5277,7 +5196,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						BeaSystemOut.printErr(e);
 					}
 				});
-
+		
 			//set 7 days reject for pending record
 			Optional.ofNullable(pendingRecordList).orElse(Collections.emptyList()).stream()
 				.filter(u -> checkCreateTimeExpired(u.getCreationDate()))
@@ -5297,7 +5216,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 						BeaSystemOut.printErr(e);
 					}
 				});
-
+			
 		} catch (Exception e) {
 			fillTransactionStatus(transactionStatus, e);
 			logger.log(Level.SEVERE, formatter.formatMessage("Exception from UserExtensionData effectiveUserResetPin() for requestDTO '%s' in class %s",
@@ -5320,8 +5239,8 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 	}
 
 	private boolean checkPendingAfterEffectiveTime(ResetUserPinRecord effectiveRecord, List<ResetUserPinRecord> pendingRecordList) {
-		Predicate<ResetUserPinRecord> pendingFilter = record ->
-			(record.getUserId().equals(effectiveRecord.getUserId())
+		Predicate<ResetUserPinRecord> pendingFilter = record -> 
+			(record.getUserId().equals(effectiveRecord.getUserId()) 
 			&& record.getCreationDate().compareTo(effectiveRecord.getCreationDate()) > 0);
 			BeaSystemOut.println("UserExtensionData effectiveUserResetPin checkPendingAfterEffectiveTime="
 			+ Optional.ofNullable(pendingRecordList).orElse(Collections.emptyList()).stream().noneMatch(pendingFilter));
@@ -5339,7 +5258,7 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
 			Date hostDate =  new Date();
 			BeaSystemOut.println("UserExtensionData effectiveUserResetPin checkEffectiveTime host year="+hostDate.getYear()+",host month="+hostDate.getMonth()+",host day="+hostDate.getDayOfMonth());
 			BeaSystemOut.println("UserExtensionData effectiveUserResetPin checkEffectiveTime effe year="+effectiveTime.getYear()+",effe month="+effectiveTime.getMonth()+",effe day="+effectiveTime.getDayOfMonth());
-
+			
 			return effectiveTime != null
 					&& hostDate.getYear() == effectiveTime.getYear()
 					&& hostDate.getMonth() == effectiveTime.getMonth()
@@ -5425,13 +5344,13 @@ public class UserExtensionData extends AbstractApplication implements IUserExten
             BeaSystemOut.printErr(e);
         }
     }
-
-
+    
+	
 	private List<String> listAPUsersByParty(com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData domain) throws Exception {
 		if(domain != null && domain.getCdcNo() != null) {
 			List<com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData> userExtensionDataList = domain.listUsersByParty(domain);
 			//ap userId
-			List<String> apUserList =
+			List<String> apUserList = 
 					Optional.ofNullable(userExtensionDataList).orElse(Collections.emptyList())
 					.stream().filter(com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData::getIsAuthorisedPerson)
 					.map(user -> user.getUserExtensionDataKey().getUserExtensionKey()).collect(Collectors.toList());

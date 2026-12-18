@@ -78,6 +78,11 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 
 	private static final int MAX_ATTEMPTS_ALLOWED = Integer.parseInt(preferences.get("MAX_NO_ATTEMPTS", "0"));
 
+	private static final String DB_HOST = "fsgbu-mum-dbaas-31.snbomprdbaas1.gbucdsint02bom.oraclevcn.com";
+
+	private static final String USERNAME = "OBDX_BEADEV";
+
+	private static final String PASSWORD = "welcome123#BEA#";
 	private static final String SUCCES_RESULT = "Migration Status sucussfully updated";
 	private static final String FAILURE_RESULT = "Error occured while updating Migration Status";
 
@@ -342,15 +347,6 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 				BeaSystemOut.println("Reading extentiondata for" + userDTO.getUsername());
 			}
 
-			if (userDTO.getHomeBusinessUnit() != null && !userDTO.getHomeBusinessUnit().equals("")) {
-				criteria.add(Expression.eq("loginID", userDTO.getHomeBusinessUnit()));
-				com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Reading extentiondata for loginID" + userDTO.getHomeBusinessUnit());
-			}
-
-			if (userDTO.getTargetUnit() != null && !userDTO.getTargetUnit().equals("")) {
-				criteria.add(Expression.eq("signerID",userDTO.getTargetUnit()));
-				com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Reading extentiondata for signerID" + userDTO.getTargetUnit());
-			}
 			userExtensionList = super.executeCriteria(criteria);
 
 			String partyId = null;
@@ -358,15 +354,14 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 					&& !userDTO.getPartyId().getValue().equals("")) {
 				partyId = userDTO.getPartyId().getValue();
 			}
-			boolean includeHth = HthOnboarding.isEnabled();
-			Map<String, String> closeIdsByUserKey = includeHth || hasHthUserProfileSource(session)
-					? closeIdsByUserKey(partyId) : Collections.<String, String>emptyMap();
+			HthOnboarding.State onboarding = HthOnboarding.state(session);
+			Map<String, String> closeIdsByUserKey = onboarding == HthOnboarding.State.NOT_INSTALLED
+					? Collections.<String, String>emptyMap() : closeIdsByUserKey(partyId);
 			// Profile existence identifies an HTH user; effective account grants independently identify
 			// whether access setup is complete. Keeping the two lookups separate prevents false setup
 			// status when the enterprise channel exists but no account has been approved for the user.
-			Set<String> activeHthAccessCloseIds = includeHth && !closeIdsByUserKey.isEmpty()
-					? listActiveAccessCloseIdsIfSupported(partyId)
-					: Collections.<String>emptySet();
+			Set<String> activeHthAccessCloseIds = onboarding == HthOnboarding.State.ENABLED && !closeIdsByUserKey.isEmpty()
+					? listActiveAccessCloseIdsIfSupported(partyId) : Collections.<String>emptySet();
 			for (UserExtensionData userExtensionData : userExtensionList) {
 				String userProfileKey = IHthUserProfileAdapter.userProfileKey(
 						userExtensionData.getCdcNo(), userExtensionData.getUserID());
@@ -386,15 +381,16 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 
 	}
 
-	private boolean hasHthUserProfileSource(Session session) throws Exception {
-		// A configured source must be read even while onboarding is disabled. Lookup failures
-		// must not turn HTH users into BCO users.
-		List<?> result = session.getNamedQuery("hasHthUserProfileSource").list();
-		return ((Number) result.get(0)).intValue() == 1;
+	private Map<String, String> closeIdsByUserKey(String partyId) {
+		try {
+			return hthUserProfileAdapter().listCloseIdsByUserKey(partyId);
+		} catch (Exception | RuntimeException failure) {
+			throw profileConfigurationError(failure);
+		}
 	}
 
-	private Map<String, String> closeIdsByUserKey(String partyId) throws Exception {
-		return hthUserProfileAdapter().listCloseIdsByUserKey(partyId);
+	private static IllegalStateException profileConfigurationError(java.lang.Exception failure) {
+		return new IllegalStateException("HTH_PROFILE_READY is Y but HTH_USER_PROFILE could not be read", failure);
 	}
 
 	/**
@@ -493,8 +489,6 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 			}
 			
 			userExtensionList = super.executeCriteria(criteria);
-			BeaSystemOut.println("userExtensionList.isEmpty()---" + userExtensionList.isEmpty());
-			BeaSystemOut.println("userExtensionList---" + userExtensionList.size());
 		} finally {
 			if (isSessionOpen) {
 				DataAccessManager.getManager().closeSession(session);
@@ -627,9 +621,9 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 		// TODO Auto-generated method stub
 		List<CZUserDTO> usertListDTO = new ArrayList<CZUserDTO>();
 		Session session = DataAccessManager.getManager().fetchCurrentSession();
-		boolean includeHth = HthOnboarding.isEnabled();
-		Query query = session.getNamedQuery(includeHth || hasHthUserProfileSource(session)
-				? "listUsersData" : "listUsersDataBcoOnly");
+		HthOnboarding.State onboarding = HthOnboarding.state(session);
+		boolean readHthProfiles = onboarding != HthOnboarding.State.NOT_INSTALLED;
+		Query query = session.getNamedQuery(readHthProfiles ? "listUsersData" : "listUsersDataBcoOnly");
 
 		if (partyList.getParty().getValue() != null) {
 			query.setParameter("partyId", "%" + partyList.getParty().getValue() + "%");
@@ -669,12 +663,20 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 			BeaSystemOut.println("Params-->"+param);
 		}
 
-		List<Object[]> userListDTO = query.list();
-		
+		List<Object[]> userListDTO;
+		try {
+			userListDTO = query.list();
+		} catch (RuntimeException failure) {
+			if (readHthProfiles) {
+				throw profileConfigurationError(failure);
+			}
+			throw failure;
+		}
+
 		if(userListDTO != null && userListDTO.size() > 0) {
 			for (Object[] userObj : userListDTO) {
 				String closeId = (String) userObj[10];
-				if (!includeHth && closeId != null) {
+				if (onboarding != HthOnboarding.State.ENABLED && closeId != null) {
 					continue;
 				}
 
@@ -1257,6 +1259,8 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 
 	public String fetchSelfTransferCompanyName(String accountId, String partyID) {
 		// TODO Auto-generated method stub
+
+		AuditLogMigRequestDTO request = null;
 		Query query = null;
 		BeaSystemOut.println("accountId "+ accountId);
 		Session session = DataAccessManager.getManager().fetchCurrentSession();
@@ -1291,10 +1295,15 @@ public class LocalUserExtensionDataRepositoryAdapter extends AbstractLocalReposi
 		}else {
 			
 			query = session.getNamedQuery("getRelatedPartyInformation");
+
+
 			query.setParameter("partyId", partyID);
 			query.setParameter("relatedPartyId", relatedPartyID);
 
 		}
+
+
+
 		List<String> customerDataresult = query.list();
 		for (String customerContent : customerDataresult) {
 			if (customerContent != null) {

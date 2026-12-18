@@ -7,7 +7,6 @@ package com.ofss.digx.cz.bea.app.user.service.ext;
 import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.HthOnboarding;
 import java.lang.reflect.Field;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -57,6 +56,7 @@ import com.ofss.digx.common.constants.CommonConstants;
 import java.util.prefs.Preferences;
 import java.util.stream.Stream;
 import java.util.Arrays;
+
 
 
 /**
@@ -237,122 +237,185 @@ public class CZVoidUserExt extends VoidUserExt {
 
 			BeaSystemOut.println("Extension Data : Migration Status : " + extensionData.getMigtationStatus());
 
+			NameValuePairDTO[] nameValuePairDTOArray = null;
+			if (extensionData.getLogOutDate() != null) {
+				nameValuePairDTOArray = new NameValuePairDTO[7];
+			} else {
+				nameValuePairDTOArray = new NameValuePairDTO[6];
+			}
 
-            List<NameValuePairDTO> nameValuePairDTOList = new ArrayList<>();
+			if (tempDiffDays != null) {
+				nameValuePairDTOArray[0] = new NameValuePairDTO();
+				nameValuePairDTOArray[0].setDatatype("String");
+				nameValuePairDTOArray[0].setGenericName("signPwdExpiryWarningDays");
+				nameValuePairDTOArray[0].setName("signPwdExpiryWarningDays");
+				nameValuePairDTOArray[0].setValue(tempDiffDays.toString());
+			} else {
+				nameValuePairDTOArray[0] = new NameValuePairDTO();
+				nameValuePairDTOArray[0].setDatatype("String");
+				nameValuePairDTOArray[0].setGenericName("signPwdExpiryWarningDays");
+				nameValuePairDTOArray[0].setName("signPwdExpiryWarningDays");
+				nameValuePairDTOArray[0].setValue("0");
 
-            // signPwdExpiryWarningDays
-            nameValuePairDTOList.add(createDTO(
-                    "String",
-                    "signPwdExpiryWarningDays",
-                    "signPwdExpiryWarningDays",
-                    tempDiffDays != null ? tempDiffDays.toString() : "0"));
+			}
 
-            // isLoginPinReminder
-            boolean isLoginPinReminder =
-                    extensionData.getIsLoginPinReminder() != null
-                            ? extensionData.getIsLoginPinReminder()
-                            : false;
+			if (extensionData.getIsLoginPinReminder() != null) {
+				nameValuePairDTOArray[1] = new NameValuePairDTO();
+				nameValuePairDTOArray[1].setGenericName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setValue(extensionData.getIsLoginPinReminder().toString());
+			} else {
+				nameValuePairDTOArray[1] = new NameValuePairDTO();
+				nameValuePairDTOArray[1].setGenericName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setValue("false");
+			}
 
-            if (userResponseDTO != null
-                    && userResponseDTO.getUserDTO() != null
-                    && userResponseDTO.getUserDTO().getPwdExpiryDate() != null
-                    && userResponseDTO.getUserDTO().getPwdExpiryDate().compareTo(todayDate) == -1) {
-                isLoginPinReminder = true;
-            }
+			if (extensionData.getIsSignerPinReminder() != null) {
+				nameValuePairDTOArray[2] = new NameValuePairDTO();
+				nameValuePairDTOArray[2].setGenericName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setValue(extensionData.getIsSignerPinReminder().toString());
+			} else {
+				nameValuePairDTOArray[2] = new NameValuePairDTO();
+				nameValuePairDTOArray[2].setGenericName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setValue("false");
+			}
+			if (extensionData.getLogOutDate() != null) {
 
-            nameValuePairDTOList.add(createDTO(
-                    null,
-                    "isLoginPinReminder",
-                    "isLoginPinReminder",
-                    String.valueOf(isLoginPinReminder)));
+				nameValuePairDTOArray[4] = new NameValuePairDTO();
+				nameValuePairDTOArray[4].setDatatype("String");
+				nameValuePairDTOArray[4].setGenericName("LogOutDate");
+				nameValuePairDTOArray[4].setName("LogOutDate");
 
-            // isSignerPinReminder
-            boolean isSignerPinReminder =
-                    extensionData.getIsSignerPinReminder() != null
-                            ? extensionData.getIsSignerPinReminder()
-                            : false;
+				IDateAdapter adapter = extensionData.getLogOutDate().fetchAdapter();
+				java.util.Date logOutDate = adapter.fetchJavaDate();
+				SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS+hh:mm");
+				String dateValue = sdf.format(logOutDate);
+				nameValuePairDTOArray[4].setValue(dateValue);
 
-            if (extensionData.getSignPinExpiryDate() != null
-                    && extensionData.getSignPinExpiryDate().compareTo(todayDate) == -1) {
-                isSignerPinReminder = true;
-            }
+				nameValuePairDTOArray[5] = new NameValuePairDTO();
+				nameValuePairDTOArray[5].setDatatype("String");
+				nameValuePairDTOArray[5].setGenericName("Bounce_back_reminder");
+				nameValuePairDTOArray[5].setName("Bounce_back_reminder");
 
-            nameValuePairDTOList.add(createDTO(
-                    null,
-                    "isSignerPinReminder",
-                    "isSignerPinReminder",
-                    String.valueOf(isSignerPinReminder)));
+				String bounceBackReminder = extensionData.getBounceBackReminder();
+				BeaSystemOut.println("Exited in postFetchProfile method Bounce_back_reminder is " + bounceBackReminder);
+				nameValuePairDTOArray[5].setValue(bounceBackReminder);
+			} else {
+				nameValuePairDTOArray[4] = new NameValuePairDTO();
+				nameValuePairDTOArray[4].setDatatype("String");
+				nameValuePairDTOArray[4].setGenericName("Bounce_back_reminder");
+				nameValuePairDTOArray[4].setName("Bounce_back_reminder");
 
-            // isMigratedUser
-            boolean isMigratedUser =
-                    extensionData.getMigtationStatus() != null
-                            && ("Y".equalsIgnoreCase(extensionData.getMigtationStatus())
-                            || "N".equalsIgnoreCase(extensionData.getMigtationStatus()));
+				String bounceBackReminder = extensionData.getBounceBackReminder();
+				BeaSystemOut.println("Exited in postFetchProfile method Bounce_back_reminder is " + bounceBackReminder);
+				nameValuePairDTOArray[4].setValue(bounceBackReminder);
 
-            nameValuePairDTOList.add(createDTO(
-                    null,
-                    "isMigatedUser",
-                    "isMigratedUser",
-                    String.valueOf(isMigratedUser)));
+			}
 
-            // isMerchantUser
-            nameValuePairDTOList.add(createDTO(
-                    null,
-                    "isMerchantUser",
-                    "isMerchantUser",
-                    String.valueOf(
-                            extensionData.getIsMerchantUser() != null
-                                    ? extensionData.getIsMerchantUser()
-                                    : false)));
+			if (userResponseDTO != null && userResponseDTO.getUserDTO() != null
+					&& userResponseDTO.getUserDTO().getPwdExpiryDate() != null
+					&& userResponseDTO.getUserDTO().getPwdExpiryDate().compareTo(todayDate) == -1) {
+				nameValuePairDTOArray[1] = new NameValuePairDTO();
+				nameValuePairDTOArray[1].setGenericName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setName("isLoginPinReminder");
+				nameValuePairDTOArray[1].setValue("true");
+			}
 
-            // LogOutDate
-            if (extensionData.getLogOutDate() != null) {
-                IDateAdapter adapter = extensionData.getLogOutDate().fetchAdapter();
-                java.util.Date logOutDate = adapter.fetchJavaDate();
+			if (extensionData.getSignPinExpiryDate() != null
+					&& extensionData.getSignPinExpiryDate().compareTo(todayDate) == -1) {
+				nameValuePairDTOArray[2] = new NameValuePairDTO();
+				nameValuePairDTOArray[2].setGenericName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setName("isSignerPinReminder");
+				nameValuePairDTOArray[2].setValue("true");
+			}
+			
+			if (extensionData.getIsMerchantUser() != null) {
+				nameValuePairDTOArray[1] = new NameValuePairDTO();
+				nameValuePairDTOArray[1].setGenericName("isMerchantUser");
+				nameValuePairDTOArray[1].setName("isMerchantUser");
+				nameValuePairDTOArray[1].setValue(extensionData.getIsMerchantUser().toString());
+			} else {
+				nameValuePairDTOArray[1] = new NameValuePairDTO();
+				nameValuePairDTOArray[1].setGenericName("isMerchantUser");
+				nameValuePairDTOArray[1].setName("isMerchantUser");
+				nameValuePairDTOArray[1].setValue("false");
+			}
 
-                SimpleDateFormat sdf =
-                        new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS+hh:mm");
+			if (extensionData.getLogOutDate() != null) {
+				if (extensionData.getMigtationStatus() != null
+						&& (extensionData.getMigtationStatus().equalsIgnoreCase("Y")
+								|| extensionData.getMigtationStatus().equalsIgnoreCase("N"))
+						&& extensionData.getCcbLastLoginDate() != null
+						&& response.getUserProfile().getPreLastLoggedInDateTime() != null
+						&& extensionData.getCcbLastLoginDate()
+								.isAfterOrEqual(response.getUserProfile().getPreLastLoggedInDateTime())) {
+					BeaSystemOut.println(
+							"PostFetchProfile : LogOutDate is null and User is Migrated : Setting CcbLastLoginDate");
+					nameValuePairDTOArray[6] = new NameValuePairDTO();
+					nameValuePairDTOArray[6].setDatatype("String");
+					nameValuePairDTOArray[6].setGenericName("CcbLastLoginDate");
+					nameValuePairDTOArray[6].setName("CcbLastLoginDate");
 
-                nameValuePairDTOList.add(createDTO(
-                        "String",
-                        "LogOutDate",
-                        "LogOutDate",
-                        sdf.format(logOutDate)));
-            }
+					IDateAdapter adapter = extensionData.getCcbLastLoginDate().fetchAdapter();
+					java.util.Date ccbLastLoginDate = adapter.fetchJavaDate();
+					SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS+hh:mm");
+					String dateValue = sdf.format(ccbLastLoginDate);
+					BeaSystemOut.println("PostFetchProfile : CcbLastLoginDate when logout not null : " + dateValue);
+					nameValuePairDTOArray[6].setValue(dateValue);
+				} else {
+					BeaSystemOut.println("PostFetchProfile : CcbLastLoginDate Setting false: ");
+					nameValuePairDTOArray[6] = new NameValuePairDTO();
+					nameValuePairDTOArray[6].setGenericName("CcbLastLoginDate");
+					nameValuePairDTOArray[6].setName("CcbLastLoginDate");
+					nameValuePairDTOArray[6].setValue("false");
+				}
+			} else {
+				if (extensionData.getMigtationStatus() != null
+						&& (extensionData.getMigtationStatus().equalsIgnoreCase("Y")
+								|| extensionData.getMigtationStatus().equalsIgnoreCase("N"))
+						&& extensionData.getCcbLastLoginDate() != null
+						&& response.getUserProfile().getPreLastLoggedInDateTime() != null
+						&& extensionData.getCcbLastLoginDate()
+								.isAfterOrEqual(response.getUserProfile().getPreLastLoggedInDateTime())) {
+					BeaSystemOut.println(
+							"PostFetchProfile : LogOutDate is null and User is Migrated : Setting CcbLastLoginDate");
+					nameValuePairDTOArray[5] = new NameValuePairDTO();
+					nameValuePairDTOArray[5].setDatatype("String");
+					nameValuePairDTOArray[5].setGenericName("CcbLastLoginDate");
+					nameValuePairDTOArray[5].setName("CcbLastLoginDate");
 
-            // Bounce_back_reminder
-            nameValuePairDTOList.add(createDTO(
-                    "String",
-                    "Bounce_back_reminder",
-                    "Bounce_back_reminder",
-                    extensionData.getBounceBackReminder()));
+					IDateAdapter adapter = extensionData.getCcbLastLoginDate().fetchAdapter();
+					java.util.Date ccbLastLoginDate = adapter.fetchJavaDate();
+					SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS+hh:mm");
+					String dateValue = sdf.format(ccbLastLoginDate);
+					BeaSystemOut.println("PostFetchProfile : CcbLastLoginDate : " + dateValue);
+					nameValuePairDTOArray[5].setValue(dateValue);
+				} else {
+					BeaSystemOut.println("PostFetchProfile : CcbLastLoginDate Setting false: ");
+					nameValuePairDTOArray[5] = new NameValuePairDTO();
+					nameValuePairDTOArray[5].setGenericName("CcbLastLoginDate");
+					nameValuePairDTOArray[5].setName("CcbLastLoginDate");
+					nameValuePairDTOArray[5].setValue("false");
+				}
+			}
 
-            // CcbLastLoginDate
-            String ccbLastLoginDateValue = "false";
-
-            if (isMigratedUser
-                    && extensionData.getCcbLastLoginDate() != null
-                    && response.getUserProfile().getPreLastLoggedInDateTime() != null
-                    && extensionData.getCcbLastLoginDate()
-                    .isAfterOrEqual(response.getUserProfile().getPreLastLoggedInDateTime())) {
-
-                IDateAdapter adapter = extensionData.getCcbLastLoginDate().fetchAdapter();
-                java.util.Date ccbLastLoginDate = adapter.fetchJavaDate();
-
-                SimpleDateFormat sdf =
-                        new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS+hh:mm");
-
-                ccbLastLoginDateValue = sdf.format(ccbLastLoginDate);
-            }
-
-            nameValuePairDTOList.add(createDTO(
-                    "String",
-                    "CcbLastLoginDate",
-                    "CcbLastLoginDate",
-                    ccbLastLoginDateValue));
-
-            NameValuePairDTO[] nameValuePairDTOArray =
-                    nameValuePairDTOList.toArray(new NameValuePairDTO[0]);
+			if (extensionData.getMigtationStatus() != null && (extensionData.getMigtationStatus().equalsIgnoreCase("Y")
+					|| extensionData.getMigtationStatus().equalsIgnoreCase("N"))) {
+				BeaSystemOut.println("PostFetchProfile : User is Migrated : Setting isMigatedUser to TRUE");
+				nameValuePairDTOArray[3] = new NameValuePairDTO();
+				nameValuePairDTOArray[3].setGenericName("isMigatedUser");
+				nameValuePairDTOArray[3].setName("isMigratedUser");
+				nameValuePairDTOArray[3].setValue("true");
+			} else {
+				BeaSystemOut.println("PostFetchProfile : User is not Migrated : Setting isMigatedUser to false");
+				nameValuePairDTOArray[3] = new NameValuePairDTO();
+				nameValuePairDTOArray[3].setGenericName("isMigatedUser");
+				nameValuePairDTOArray[3].setName("isMigratedUser");
+				nameValuePairDTOArray[3].setValue("false");
+			}
 
 			Dictionary[] dictionary = new Dictionary[1];
 			dictionary[0] = new Dictionary();
@@ -538,7 +601,6 @@ public class CZVoidUserExt extends VoidUserExt {
 				userProfileResponse.getAuthorizedUIComponents().remove("bulk-payment-inquiry");
 				userProfileResponse.getAuthorizedUIComponents().remove("bulk-payment-inquiry-detail");
 			}
-
 			//BCOCDC-15373
 			LocalConfigAllORepositoryAdapter localConfigAllORepositoryAdapter4Toggle = LocalConfigAllORepositoryAdapter.getInstance();
 			ConfigAllODomain read4Toggle = localConfigAllORepositoryAdapter4Toggle.read(new ConfigAllODomainKey() {{
@@ -558,28 +620,7 @@ public class CZVoidUserExt extends VoidUserExt {
 				BeaSystemOut.println("CZVoidUserExt::read4Toggle is null!");
 			}
 		}
-//		String ENABLE_GAAS = com.ofss.digx.cz.bea.app.customconfig.util.CustomConfigUtil.readConfigValue("ENABLE_GAAS", "Y");
-		LocalConfigAllORepositoryAdapter localConfigAllORepositoryAdapter = LocalConfigAllORepositoryAdapter.getInstance();
-		ConfigAllODomain read = localConfigAllORepositoryAdapter.read(new ConfigAllODomainKey() {{
-			setPropertyId("ENABLE_GAAS");
-			setDeterminantValue("OBDX_BU");
-			setPreferenceName(CommonConstants.DAY_ONE_CONFIG);
-		}});
-		String ENABLE_GAAS = (null!=read&&null!=read.getPropertyValue())?read.getPropertyValue():"";
-		if ("N".equals(ENABLE_GAAS)){
-			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-accounts-maintenance");
-			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-access-management");
-			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-validation");
-			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-party-validate");
-			userProfileResponse.getAuthorizedUIComponents().remove("cross-border-linkage-base");
-			userProfileResponse.getAuthorizedUIComponents().remove("account-summary-cn");
-			userProfileResponse.getAuthorizedUIComponents().remove("td-summary-cn");
-			userProfileResponse.getAuthorizedUIComponents().remove("account-transactions-cn");
-			userProfileResponse.getAuthorizedUIComponents().remove("td-corporate-details-cn");
-			userProfileResponse.getAuthorizedUIComponents().remove("account-details-cn");
-			userProfileResponse.getAuthorizedUIComponents().remove("duplicate-transaction-reminder");
-			userProfileResponse.getAuthorizedUIComponents().remove("batch-process-approvals-gaas");
-		}
+
 
 		filterHostToHostOnboardingComponents(sessionContext, userProfileResponse, isAdmin);
 	}
@@ -627,17 +668,4 @@ public class CZVoidUserExt extends VoidUserExt {
 		}
 	}
 
-    private static NameValuePairDTO createDTO(
-            String datatype,
-            String genericName,
-            String name,
-            String value) {
-
-        NameValuePairDTO dto = new NameValuePairDTO();
-        dto.setDatatype(datatype);
-        dto.setGenericName(genericName);
-        dto.setName(name);
-        dto.setValue(value);
-        return dto;
-    }
 }

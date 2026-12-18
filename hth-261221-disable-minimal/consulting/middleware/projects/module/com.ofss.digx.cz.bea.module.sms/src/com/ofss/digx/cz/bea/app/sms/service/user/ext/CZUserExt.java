@@ -3,6 +3,7 @@
  *******************************************************************************/
 package com.ofss.digx.cz.bea.app.sms.service.user.ext;
 
+import com.ofss.digx.cz.bea.app.hosttohost.adapter.IHthUserProfileAdapter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -27,34 +28,19 @@ import com.ofss.digx.common.constants.CommonAdapterFactoryConstants;
 import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.HthOnboarding;
 import com.ofss.digx.cz.bea.app.common.adapter.hostuserdetails.IHostUserDetailsInvocationAdapter;
 import com.ofss.digx.cz.bea.app.customconfig.adapter.ICustomConfigAdapter;
-import com.ofss.digx.cz.bea.app.crm.adapter.ICRMAsserterCallAdapter;
-import com.ofss.digx.cz.bea.app.gaas.dto.access.GaasAccessListDTO;
-import com.ofss.digx.cz.bea.app.hosttohost.adapter.IHthUserProfileAdapter;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.LoginUserDetailsDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.LoginUserDetailsResponseDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.SignerUserDetailsDTO;
 import com.ofss.digx.cz.bea.app.hostuserdetails.dto.SignerUserDetailsResponseDTO;
-import com.ofss.digx.cz.bea.app.itoken.dto.ITokenCancelResponseDTO;
-import com.ofss.digx.cz.bea.app.itoken.dto.ITokenDTO;
 import com.ofss.digx.cz.bea.app.logger.BeaSystemOut;
 import com.ofss.digx.cz.bea.app.sms.dto.user.PasswordExpiryDTO;
-import com.ofss.digx.cz.bea.app.sms.dto.user.UserTokenDataDTO;
 import com.ofss.digx.cz.bea.common.constants.CZCommonErrorConstants;
-import com.ofss.digx.cz.bea.domain.sms.entity.user.RevokedUser;
-import com.ofss.digx.cz.bea.domain.sms.entity.user.RevokedUserKey;
-import com.ofss.digx.cz.bea.common.constants.UserItokenConstants;
-import com.ofss.digx.cz.bea.common.framework.crm.CRMConstants;
-import com.ofss.digx.cz.bea.common.framework.crm.CRMInputData;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.RevokedUser;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.RevokedUserKey;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionData;
 import com.ofss.digx.cz.bea.domain.sms.entity.user.UserExtensionDataKey;
 import com.ofss.digx.cz.bea.extxface.fmo.adapter.IFMOHelperCallAdapter;
-import com.ofss.digx.cz.bea.extxface.gaas.adapter.IGaasAccessAdapter;
-import com.ofss.digx.cz.bea.common.constants.UserItokenConstants;
-import com.ofss.digx.cz.bea.extxface.itoken.adapter.IITokenAdapter;
 import com.ofss.digx.extxface.extxface.ExtxfaceAdapterFactory;
-import com.ofss.digx.framework.determinant.DeterminantResolver;
 import com.ofss.digx.infra.exceptions.Exception;
 import com.ofss.fc.app.context.SessionContext;
 import com.ofss.fc.datatype.Date;
@@ -178,19 +164,17 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 			userExtensionDomain.update(userExtensionDomain);
 		}
 		String taskId = (String) ThreadAttribute.get(ThreadAttribute.CURRENT_TASK);
-		com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("delete repo for fmo" + taskId);
+		BeaSystemOut.println("delete repo for fmo" + taskId);
 		SessionContext session = (SessionContext) ThreadAttribute.get(ThreadAttribute.SESSION_CONTEXT);
 		IFMOHelperCallAdapter adapter = ExtxfaceAdapterFactory.getInstance().getAdapter(IFMOHelperCallAdapter.class,
 				"callFMOHelper", DeterminantType.Enterprise);
 		if (com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin") != null
 				&& !(Boolean) com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin")) {
 		adapter.callFMOHelper(session, taskId, userExtensionDomain, true);
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("delete repo fmo for corporate user");
+			BeaSystemOut.println("delete repo fmo for corporate user");
 		}
 
 	}
-
-
 	/**
 	 * This is the extension point for
 	 * {@code User#softDelete(SessionContext, userDetails)}. Post hook process like
@@ -208,7 +192,7 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 	public void postSoftDelete(SessionContext sessionContext, UserDTO userDTO, TransactionStatus transactionStatus)
 			throws Exception {
 		if (sessionContext.getUserId() != null && userDTO.getUsername() != null) {
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("PostDelete username=" + userDTO.getUsername());
+			BeaSystemOut.println("PostDelete username=" + userDTO.getUsername());
 
 			IAdapterFactory hostUserDetailsAdapterFactory = AdapterFactoryConfigurator.getInstance()
 					.getAdapterFactory(HOSTUSER_DETAILS_ADAPTER_FACTORY);
@@ -266,57 +250,8 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 			userProfileDomain.setMobileNumber(mobileNo);
 			userProfileDomain.update(userProfileDomain);
 			BeaSystemOut.println("postSoftDelete DUMMY_EMAIL update done");
-
-			//BCOCDC-7316 end
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Delete from groups done");
-			// add Auto cancellation of i-Token BCM-248 start   2026-04-07
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Auto cancellation of i-Token service Begin");
-			String userId = userDTO.getUsername();
-			String editBy = sessionContext.getUserId();
-			ITokenDTO itoken = new ITokenDTO();
-			itoken.setUserIdentifier(userId);
-			itoken.setInstanceStatus("SUS");
-			itoken.setScenario(UserItokenConstants.SUS_BY_ACCESS_REVOKE_CHANGE);
-			itoken.setLastUpdatedBy(editBy);
-			IITokenAdapter adapter = ExtxfaceAdapterFactory.getInstance().getAdapter(IITokenAdapter.class,
-					"cancelItoken",
-					DeterminantResolver.getInstance().getDeterminantTypeForObject(ITokenDTO.class.getName()));
-			// call ITK_CANCEL_ITOKEN
-			ITokenCancelResponseDTO response = adapter.cancelItoken(itoken);
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("Auto cancellation of i-Token service End respone:" + response.getReturnCode());
-			// add Auto cancellation of i-Token BCM-248 end
-
-			// BCM-2549: CDC6907 - Cancel I-Token on BCO
-			boolean success = "200".equals(response.getReturnCode());
-			sendITokenCancelCrm(sessionContext, userId, success);
-		}
-	}
-
-	private void sendITokenCancelCrm(SessionContext sessionContext, String userName, boolean success) throws Exception {
-		try {
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("CZUserExtensionDataExt add crm sendCrm CDC6907 begin ");
-			IAdapterFactory adapterFactory = AdapterFactoryConfigurator.getInstance().getAdapterFactory(com.ofss.digx.cz.bea.common.constants.CommonAdapterFactoryConstants.CRM_ADAPTER_FACTORY);
-			ICRMAsserterCallAdapter crmAdapter = (ICRMAsserterCallAdapter) adapterFactory.getAdapter(com.ofss.digx.cz.bea.common.constants.CommonAdapterConstants.CRM_ADAPTER);
-
-			// calling fetchCommonInfo to fill in most of the generic fields in CRMInputData, not passing serviceParameters and taskCode won't impact those generic fields
-			Preferences crmConfiguration = ConfigurationFactory.getInstance().getConfigurations("CRMConfiguration");
-			CRMInputData data = crmAdapter.fetchCommonInfo(null, "", crmConfiguration, null, sessionContext, userName);
-			data.setEventActvTypeCode(CRMConstants.CRM_EVENT_CANCEL_ITOKEN);
-
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("CZUserExtensionDataExt UserExtension get Itoken begin ");
-			com.ofss.digx.cz.bea.domain.sms.entity.user.UserItokenInfo userItokenDomain = new com.ofss.digx.cz.bea.domain.sms.entity.user.UserItokenInfo();
-			UserTokenDataDTO tokenDto = userItokenDomain.getUserItokenInfo(userName, null);
-			data.setTokenId(tokenDto.getTokenId());
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("CZUserExtensionDataExt UserExtension get Itoken status_ : " + tokenDto.getItokenStatus());
-
-			data.setEventStatusCode(success ? "A": "R");
-
-			crmAdapter.crmInsertForRaq(data);
-		} catch (java.lang.Exception e) {
-			BeaSystemOut.printErr(e);
-			BeaSystemOut.println("CZUserExtensionDataExt CRMAsserter.crmInsertData( crm" + e);
-
-
+			//BCOCDC-7316 start
+			BeaSystemOut.println("Delete from groups done");
 		}
 	}
 
@@ -391,14 +326,14 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 	@Override
 	public void postList(SessionContext sessionContext, UserDTO userDTO, UserListResponseDTO userListResponseDTO)
 			throws Exception {
-		com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("=========================== In Service Executor postList ===========================");
+		BeaSystemOut.println("=========================== In Service Executor postList ===========================");
 		
-		com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("com.ofss.digx.infra.thread.ThreadAttribute.get(isAdmin) "+com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin"));
+		BeaSystemOut.println("com.ofss.digx.infra.thread.ThreadAttribute.get(isAdmin) "+com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin"));
 		
 		if (com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin") != null
 				&& !(Boolean) com.ofss.digx.infra.thread.ThreadAttribute.get("isAdmin")) {
 			
-			com.ofss.digx.cz.bea.app.logger.BeaSystemOut.println("UserDTOListFiltered postList inside if");
+			BeaSystemOut.println("UserDTOListFiltered postList inside if");
 			
 			List<UserDTO> UserDTOListFiltered = new ArrayList<UserDTO>();
 			
@@ -408,38 +343,10 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 				{
 					UserDTOListFiltered.add(UserDTO);
 				}
-			}
+	}
 
 			userListResponseDTO.setUserDTOList(UserDTOListFiltered);
-
 		}
-
-		try{
-			System.out.println("###GAAS_ACCESS###:::::::  test" );
-			Boolean flag = false;
-			if(ThreadAttribute.get("GAAS_ACCESS_FLAG")!=null){
-				flag = ((Boolean)ThreadAttribute.get("GAAS_ACCESS_FLAG")).booleanValue();
-			}
-			System.out.println("postList::::GAAS_ACCESS_FLAG:::"+flag);
-			if(userDTO!=null && flag){
-				for(UserDTO dto: userListResponseDTO.getUserDTOList()){
-					IGaasAccessAdapter adapter = ExtxfaceAdapterFactory.getInstance().getAdapter(
-							IGaasAccessAdapter.class, "listGaasAccessByUser",
-							DeterminantResolver.getInstance()
-									.getDeterminantTypeForObject(GaasAccessListDTO.class.getName()));
-
-					List<GaasAccessListDTO> itemList = adapter.listGaasAccessByUser(dto.getUsername());
-					if(itemList!=null && !itemList.isEmpty()){
-						dto.setAccountAccessSetupDone(true);
-					} else {
-						dto.setAccountAccessSetupDone(false);
-					}
-				}
-			}
-		}catch (Exception e) {
-		}
-
-
 		if (Boolean.TRUE.equals(userDTO.isAccessSetupCheckRequired())
 				&& userListResponseDTO.getUserDTOList() != null) {
 			/*
@@ -491,7 +398,6 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 			userListResponseDTO.setUserDTOList(visibleUsers);
 		}
 	}
-
 	private String normalizeUserId(String userId) {
 		if (userId == null) {
 			return null;
@@ -504,46 +410,6 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
 
 		return normalizedUserId.trim().toUpperCase(Locale.ENGLISH);
 	}
-
-	private void setDictionaryValue(UserDTO userDTO, String name, String value) {
-		// Reuse an existing extension entry where possible so repeated enrichment never produces
-		// duplicate dictionary keys; otherwise append a new isolated dictionary entry.
-		Dictionary[] dictionaryArray = userDTO.getDictionaryArray();
-
-		if (dictionaryArray != null) {
-			for (Dictionary dictionary : dictionaryArray) {
-				if (dictionary == null || dictionary.getNameValuePairDTOArray() == null) {
-					continue;
-				}
-
-				for (NameValuePairDTO nameValuePairDTO : dictionary.getNameValuePairDTOArray()) {
-					if (nameValuePairDTO != null && (name.equals(nameValuePairDTO.getName())
-							|| name.equals(nameValuePairDTO.getGenericName()))) {
-						nameValuePairDTO.setName(name);
-						nameValuePairDTO.setGenericName(name);
-						nameValuePairDTO.setValue(value);
-						nameValuePairDTO.setDatatype(String.class.getName());
-						return;
-					}
-				}
-			}
-		}
-
-		NameValuePairDTO nameValuePair = new NameValuePairDTO(name, value, String.class.getName());
-		nameValuePair.setGenericName(name);
-
-		Dictionary extensionDictionary = new Dictionary();
-		extensionDictionary.setNameValuePairDTOArray(new NameValuePairDTO[] { nameValuePair });
-
-		if (dictionaryArray == null) {
-			userDTO.setDictionaryArray(new Dictionary[] { extensionDictionary });
-		} else {
-			Dictionary[] updatedDictionaryArray = Arrays.copyOf(dictionaryArray, dictionaryArray.length + 1);
-			updatedDictionaryArray[dictionaryArray.length] = extensionDictionary;
-			userDTO.setDictionaryArray(updatedDictionaryArray);
-		}
-	}
-
     //BCOCDC-6227 start
     public void postLockUser(SessionContext sessionContext, UserDTO userDTO, TransactionStatus transactionStatus) throws Exception {
         BeaSystemOut.println("=========================== In Service Executor CZUserExt postLockUser ===========================");
@@ -588,4 +454,46 @@ public class CZUserExt extends VoidUserExt implements com.ofss.digx.app.sms.serv
             BeaSystemOut.println("=========================== postLockUser update done ===========================");
             //BCOCDC-6227 end
     }
+
+
+	private void setDictionaryValue(UserDTO userDTO, String name, String value) {
+		// Reuse an existing extension entry where possible so repeated enrichment never produces
+		// duplicate dictionary keys; otherwise append a new isolated dictionary entry.
+		Dictionary[] dictionaryArray = userDTO.getDictionaryArray();
+
+		if (dictionaryArray != null) {
+			for (Dictionary dictionary : dictionaryArray) {
+				if (dictionary == null || dictionary.getNameValuePairDTOArray() == null) {
+					continue;
+				}
+
+				for (NameValuePairDTO nameValuePairDTO : dictionary.getNameValuePairDTOArray()) {
+					if (nameValuePairDTO != null && (name.equals(nameValuePairDTO.getName())
+							|| name.equals(nameValuePairDTO.getGenericName()))) {
+						nameValuePairDTO.setName(name);
+						nameValuePairDTO.setGenericName(name);
+						nameValuePairDTO.setValue(value);
+						nameValuePairDTO.setDatatype(String.class.getName());
+						return;
+					}
+				}
+			}
+		}
+
+		NameValuePairDTO nameValuePair = new NameValuePairDTO(name, value, String.class.getName());
+		nameValuePair.setGenericName(name);
+
+		Dictionary extensionDictionary = new Dictionary();
+		extensionDictionary.setNameValuePairDTOArray(new NameValuePairDTO[] { nameValuePair });
+
+		if (dictionaryArray == null) {
+			userDTO.setDictionaryArray(new Dictionary[] { extensionDictionary });
+		} else {
+			Dictionary[] updatedDictionaryArray = Arrays.copyOf(dictionaryArray, dictionaryArray.length + 1);
+			updatedDictionaryArray[dictionaryArray.length] = extensionDictionary;
+			userDTO.setDictionaryArray(updatedDictionaryArray);
+		}
+	}
+
+
 }

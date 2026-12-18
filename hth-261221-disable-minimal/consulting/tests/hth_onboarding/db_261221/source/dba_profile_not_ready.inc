@@ -1,0 +1,15 @@
+-- HTH uninstall only. Run as the BCO schema owner before removing the HTH objects.
+-- For a feature disable with HTH still installed, keep readiness at Y to identify HTH users.
+SET DEFINE OFF
+WHENEVER OSERROR EXIT FAILURE ROLLBACK
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+UPDATE DIGX_CZ_FW_CONFIG_ALL_O
+   SET PROP_VALUE = 'N',
+       LAST_UPDATED_BY = USER,
+       LAST_UPDATED_DATE = SYSDATE
+ WHERE PREFERENCE_NAME = 'DayOneConfig'
+   AND PROP_ID = 'HTH_PROFILE_READY'
+   AND DETERMINANT_VALUE = 'OBDX_BU'
+   AND UPPER(TRIM(PROP_VALUE)) = 'Y'
+   AND USER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA');
+COMMIT;

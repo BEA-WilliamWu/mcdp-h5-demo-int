@@ -160,16 +160,28 @@ define(["baseService"], function (BaseService) {
 
                 return readFlag("HTH_PROFILE_READY").then(function (ready) {
                     if (!ready) {
-                        return { ready: false, enabled: false };
+                        return {
+                            ready: false,
+                            enabled: false
+                        };
                     }
 
                     return readFlag(toggleKey).then(function (enabled) {
-                        return { ready: true, enabled: enabled };
+                        return {
+                            ready: true,
+                            enabled: enabled
+                        };
                     }, function () {
-                        return { ready: true, enabled: false };
+                        return {
+                            ready: true,
+                            enabled: false
+                        };
                     });
                 }, function () {
-                    return { ready: false, enabled: false };
+                    return {
+                        ready: false,
+                        enabled: false
+                    };
                 });
             };
 

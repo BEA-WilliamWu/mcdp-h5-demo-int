@@ -2825,6 +2825,7 @@ define([
 
         if (self.isHthMode()) {
             rootParams.dashboard.headerName(self.userAccessPageTitle());
+
             hthToggleRequest.then(function (enabled) {
                 if (enabled) {
                     self.loadHthSummary();

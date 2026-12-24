@@ -18,11 +18,8 @@ import org.apache.ibatis.mapping.ParameterMapping;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -53,7 +50,7 @@ class TransactionHistoryPaginationTest {
     private final Map<String, List<HistoryRow>> rowsByChild = new HashMap<>();
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws ReflectiveOperationException {
         when(history.selectChildHistorySlice(anyString(), eq("HKD"), eq(DAY.minusDays(2).toString()),
                 eq(DAY.toString()), anyLong(), anyInt())).thenAnswer(call -> {
             String child = call.getArgument(0);
@@ -77,13 +74,19 @@ class TransactionHistoryPaginationTest {
         info.setEh7e0FlgStatusO("A");
         when(response.getDfhcommarea().getQaechcc().getBgech7e0().getEh7e0Output()).thenReturn(info);
         when(bg.queryAccountInfo(any())).thenReturn(response);
-        ReflectionTestUtils.setField(service, "cacheManager", cache);
-        ReflectionTestUtils.setField(service, "partyResolver", party);
-        ReflectionTestUtils.setField(service, "partyAccountMapper", accounts);
-        ReflectionTestUtils.setField(service, "batchTxnHistoryMapper", history);
-        ReflectionTestUtils.setField(service, "opcodeMapping", mock(OpcodeMapping.class));
-        ReflectionTestUtils.setField(service, "accountApi", bg);
-        ReflectionTestUtils.setField(service, "dateFlag", false);
+        setServiceField("cacheManager", cache);
+        setServiceField("partyResolver", party);
+        setServiceField("partyAccountMapper", accounts);
+        setServiceField("batchTxnHistoryMapper", history);
+        setServiceField("opcodeMapping", mock(OpcodeMapping.class));
+        setServiceField("accountApi", bg);
+        setServiceField("dateFlag", false);
+    }
+
+    private void setServiceField(String name, Object value) throws ReflectiveOperationException {
+        var field = TransactionServiceImpl.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(service, value);
     }
 
     private void children(String... ids) {
@@ -234,9 +237,37 @@ class TransactionHistoryPaginationTest {
         assertTraversal("a1", "a2", "b", "missing time", "older1", "older2", "older3");
     }
 
-    @ParameterizedTest
-    @CsvSource({"1,17", "2,178", "3,153", "5,8", "10,30", "20,60"})
-    void traversesAllRowsWithReusedReferences(int childCount, int rows) throws Exception {
+    @Test
+    void traversesSingleAccountWith17Rows() {
+        assertTraversalWithReusedReferences(1, 17);
+    }
+
+    @Test
+    void traversesTwoChildrenWith178Rows() {
+        assertTraversalWithReusedReferences(2, 178);
+    }
+
+    @Test
+    void traversesThreeChildrenWith153Rows() {
+        assertTraversalWithReusedReferences(3, 153);
+    }
+
+    @Test
+    void traversesFiveChildrenWithEightRows() {
+        assertTraversalWithReusedReferences(5, 8);
+    }
+
+    @Test
+    void traversesTenChildrenWith30Rows() {
+        assertTraversalWithReusedReferences(10, 30);
+    }
+
+    @Test
+    void traversesTwentyChildrenWith60Rows() {
+        assertTraversalWithReusedReferences(20, 60);
+    }
+
+    private void assertTraversalWithReusedReferences(int childCount, int rows) {
         String[] children = IntStream.rangeClosed(1, childCount)
                 .mapToObj(i -> "%018d".formatted(i)).toArray(String[]::new);
         children(children);
